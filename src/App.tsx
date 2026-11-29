@@ -14,7 +14,7 @@ import { mergeNetwork } from './network'
 import PlaceSearch from './PlaceSearch'
 import Popover from './Popover'
 import { savedStatuses, useSavedHomes, useStoredState, type SavedStatus } from './storage'
-import type { Coordinates, DailyPlace, HousingSource, JourneySlot, LineSet, Listing, ListingKind, ParkPolygon, Place, PlaceTrip, Poi, ReachArea, Route, TransitMode, TravelMode, Trip } from './types'
+import type { Coordinates, DailyPlace, HousingSource, ImportedHome, JourneySlot, LineSet, Listing, ListingKind, ParkPolygon, Place, PlaceTrip, Poi, ReachArea, Route, TransitMode, TravelMode, Trip } from './types'
 
 const mapModule = import('./MapView')
 const MapView = lazy(() => mapModule)
@@ -48,6 +48,13 @@ const legacyPlaces = (() => {
 // The longest trip decides: a home is only as close as its furthest daily place.
 const longest = (trips: PlaceTrip[]) => trips.length && trips.every(({ trip }) => trip)
   ? trips.reduce((worst, { trip }) => trip!.minutes > worst.minutes ? trip! : worst, trips[0].trip!) : null
+// A home sent by the bookmarklet arrives as ?import=<json> (see server/bookmarklet.mjs).
+const importedHome = (() => {
+  try {
+    const value = JSON.parse(new URLSearchParams(window.location.search).get('import') ?? 'null')
+    return value && typeof value === 'object' && typeof value.source === 'string' ? value as ImportedHome : null
+  } catch { return null }
+})()
 const defaultChoices: PlaceChoices = { supermarket: { hidden: [], walk: false }, gym: { hidden: [], walk: false } }
 const isChoices = (value: unknown) => Boolean(value) && typeof value === 'object' && dailyKinds.every((kind) => {
   const choice = (value as PlaceChoices)[kind]
@@ -103,7 +110,10 @@ export default function App() {
   // Which place a map pick or search sets: an index into anchors, or anchors.length for a new one.
   const [picking, setPicking] = useState<number | null>(null)
   const [editingAnchor, setEditingAnchor] = useState<number | null>(null)
-  const [adding, setAdding] = useState(false)
+  const [imported, setImported] = useState<ImportedHome | null>(importedHome)
+  const [adding, setAdding] = useState(Boolean(importedHome))
+  // Drop ?import= so a reload doesn't fill the form again.
+  useEffect(() => { if (importedHome) window.history.replaceState(null, '', window.location.pathname) }, [])
   const [sheet, setSheet] = useState<Sheet>('half')
   const { saved, toggle: toggleSaved, update: updateSaved, adoptLegacy } = useSavedHomes()
   const isMobile = useMedia('(max-width: 760px)')
@@ -411,8 +421,8 @@ export default function App() {
       </header>
 
       <div className="panel-scroll" ref={scroller}>
-        {adding ? <AddHome city={city} currency={newHomeCurrency} onBack={() => setAdding(false)}
-          onAdded={(listing) => { setAdding(false); setTab('homes'); loadHousing(); setSelectedId(listing.id) }} />
+        {adding ? <AddHome key={imported ? 'imported' : 'blank'} city={city} currency={newHomeCurrency} imported={imported} onBack={() => { setAdding(false); setImported(null) }}
+          onAdded={(listing) => { setAdding(false); setImported(null); setTab('homes'); loadHousing(); setSelectedId(listing.id) }} />
           : selected ? <ListingDetail busShown={needBus} listing={selected} altRoute={altRoute} mode={mode} accessIndex={accessIndex}
           trips={tripsOf(selected).map(({ trip }, index) => ({ place: anchors[index], trip, route: routes[placeKey(anchors[index])] ?? null, journeys: journeys[placeKey(anchors[index])] ?? null }))} choices={placeChoices}
           saved={saved[selected.id]} onBack={closeDetail} onRemove={selected.id.startsWith('mine:') ? () => removeHome(selected.id).then(() => { closeDetail(); loadHousing() }) : undefined} onToggleSave={toggleSaved} onUpdateSaved={updateSaved} />

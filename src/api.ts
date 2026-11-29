@@ -136,3 +136,9 @@ export async function placeAt(at: Coordinates, signal: AbortSignal): Promise<Pla
   const data = await getJson<{ features: PhotonFeature[] }>(url, { signal })
   return data.features[0] ? { ...toPlace(data.features[0]), coordinates: at } : null
 }
+
+export const fetchBookmarklet = (signal: AbortSignal) => {
+  const url = api('/api/bookmarklet')
+  url.searchParams.set('origin', window.location.origin)
+  return getJson<{ href: string }>(url, { signal })
+}

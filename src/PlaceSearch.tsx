@@ -13,12 +13,14 @@ interface Props {
   near?: Coordinates
   countries?: string[]
   autoFocus?: boolean
+  // Starts the search with this text, e.g. an address read off a listing page.
+  initialQuery?: string
   onPick: (place: Place) => void
   onCancel?: () => void
 }
 
-export default function PlaceSearch({ label, placeholder, cities, near, countries, autoFocus, onPick, onCancel }: Props) {
-  const [query, setQuery] = useState('')
+export default function PlaceSearch({ label, placeholder, cities, near, countries, autoFocus, initialQuery, onPick, onCancel }: Props) {
+  const [query, setQuery] = useState(initialQuery ?? '')
   const [results, setResults] = useState<Place[]>([])
   const [state, setState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle')
   const [active, setActive] = useState(0)

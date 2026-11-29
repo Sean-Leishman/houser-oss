@@ -6,6 +6,12 @@ Houser shows the homes in the JSON files in `data/`. It ships no listings and no
 
 **Add a home** (in the home list, or the empty list) takes an address, the rent and, optionally, the type, rooms and a link to the listing. It saves to `data/my-homes.json`, a data file like any other below, so you can also edit it by hand. Homes added this way have a **Remove** button on their card. The address is placed approximately, at the street or building the address search found.
 
+## Send a listing from Rightmove, Zoopla or an agent's site
+
+**Add a home** has a **Send to houser** button. Drag it to your browser's bookmarks bar. On a listing page, click the bookmark: it reads that page in your browser (Rightmove's page data, schema.org data, which Zoopla and many agent sites publish, then the page text) and opens houser in a new tab with the form filled in, at the listing's own map pin when the page has one. Check it and press **Add home**.
+
+Houser never fetches listing sites itself: the bookmark only reads the page you opened, one home per click. It hands the home over in the new tab's address (`?import=…`), so it works behind a sign-in proxy. Weekly rents are converted to monthly (× 52 / 12). Code and tests: `server/bookmarklet.mjs`.
+
 ## Import a file
 
 ```json

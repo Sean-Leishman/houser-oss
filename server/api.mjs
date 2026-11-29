@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
+import { bookmarkletHref } from './bookmarklet.mjs'
 import { createJourneyService } from './journeys.mjs'
 import { createListingService } from './listings.mjs'
 import { createRatingService } from './ratings.mjs'
@@ -100,6 +101,14 @@ export async function handleApi(request, response) {
       const listing = input && typeof input === 'object' ? await homes.addHome(input) : null
       if (!listing) sendJson(response, 400, { error: 'A home needs a place on the map, a monthly rent and a currency' })
       else sendJson(response, 201, listing)
+      return true
+    }
+
+    if (url.pathname === '/api/bookmarklet' && request.method === 'GET') {
+      let origin = null
+      try { origin = /^https?:$/.test(new URL(params.get('origin') || '').protocol) ? new URL(params.get('origin')).origin : null } catch {}
+      if (!origin) sendJson(response, 400, { error: 'Provide the http(s) origin houser is served from' })
+      else sendJson(response, 200, { href: bookmarkletHref(origin) }, request)
       return true
     }
 

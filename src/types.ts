@@ -140,3 +140,20 @@ export interface PlaceTrip {
   name: string
   trip: Trip | null
 }
+
+// A home read off a listing page by the Send to houser bookmarklet (server/bookmarklet.mjs).
+export interface ImportedHome {
+  source: string
+  url?: string
+  title?: string
+  address?: string
+  coordinates?: Coordinates
+  price?: number
+  currency?: string
+  kind?: ListingKind
+  bedrooms?: number
+  areaM2?: number
+  furnished?: boolean
+  availableFrom?: string
+  image?: string
+}

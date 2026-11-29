@@ -1,28 +1,50 @@
-import { useState, type FormEvent } from 'react'
-import { ArrowLeft, MapPin, X } from 'lucide-react'
-import { addHome } from './api'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowLeft, Bookmark, MapPin, X } from 'lucide-react'
+import { addHome, fetchBookmarklet } from './api'
 import { kindLabels } from './format'
 import { ADD_HOME_MAX_KM, distanceKm } from './geo'
 import PlaceSearch from './PlaceSearch'
-import type { Listing, ListingKind, Place } from './types'
+import type { ImportedHome, Listing, ListingKind, Place } from './types'
 
 interface Props {
   city: Place
   currency: string
+  // Filled in from a listing page by the Send to houser bookmarklet.
+  imported?: ImportedHome | null
   onBack: () => void
   onAdded: (listing: Listing) => void
 }
 
 const kinds = Object.keys(kindLabels) as ListingKind[]
 
-export default function AddHome({ city, currency: cityCurrency, onBack, onAdded }: Props) {
-  const [place, setPlace] = useState<Place | null>(null)
-  const [price, setPrice] = useState('')
-  const [currency, setCurrency] = useState(cityCurrency)
-  const [kind, setKind] = useState<ListingKind | ''>('')
-  const [rooms, setRooms] = useState('')
-  const [link, setLink] = useState('')
-  const [title, setTitle] = useState('')
+const IMPORTED_ID = 'imported'
+const importedPlace = (home: ImportedHome): Place | null => {
+  if (!home.coordinates) return null
+  const [name, ...rest] = (home.address || home.title || 'Home from the listing').split(', ')
+  return { id: IMPORTED_ID, name, detail: rest.join(', '), coordinates: home.coordinates }
+}
+
+export default function AddHome({ city, currency: cityCurrency, imported, onBack, onAdded }: Props) {
+  const [place, setPlace] = useState<Place | null>(() => imported ? importedPlace(imported) : null)
+  const [price, setPrice] = useState(imported?.price ? String(imported.price) : '')
+  const [currency, setCurrency] = useState(imported?.currency ?? cityCurrency)
+  const [kind, setKind] = useState<ListingKind | ''>(imported?.kind ?? '')
+  // Houser's rooms count the living room, as Swiss listings do; a UK "2 bed" is 3 rooms.
+  const [rooms, setRooms] = useState(imported?.bedrooms != null && imported.kind !== 'room' && imported.kind !== 'studio' ? String(imported.bedrooms + 1) : '')
+  const [link, setLink] = useState(imported?.url ?? '')
+  const [title, setTitle] = useState(imported?.title ?? '')
+  const bookmarklet = useRef<HTMLAnchorElement>(null)
+  const [bookmarkletReady, setBookmarkletReady] = useState(false)
+  useEffect(() => {
+    if (imported) return
+    const controller = new AbortController()
+    // React refuses javascript: URLs in JSX, so the link gets its href directly.
+    fetchBookmarklet(controller.signal).then(({ href }) => {
+      bookmarklet.current?.setAttribute('href', href)
+      setBookmarkletReady(true)
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [imported])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // Homes are served for the area around the city centre, so a far pick would vanish on save.
@@ -37,7 +59,10 @@ export default function AddHome({ city, currency: cityCurrency, onBack, onAdded 
       onAdded(await addHome({
         coordinates: place.coordinates, price: Number(price), currency: currency.trim().toUpperCase(), country: place.countryCode,
         title: title.trim() || [kind ? kindLabels[kind] : 'Home', place.name].join(' on '), address: [place.name, place.detail].filter(Boolean).join(', '),
-        kind: kind || undefined, rooms: rooms ? Number(rooms) : undefined, sourceUrl: link.trim() || undefined, coordinateAccuracy: 'approximate',
+        kind: kind || undefined, rooms: rooms ? Number(rooms) : undefined, sourceUrl: link.trim() || undefined,
+        // The listing's own map pin is exact; an address search lands on the street.
+        coordinateAccuracy: place.id === IMPORTED_ID ? 'exact' : 'approximate',
+        ...(imported && { bedrooms: imported.bedrooms, areaM2: imported.areaM2, furnished: imported.furnished, availableFrom: imported.availableFrom, image: imported.image }),
       }))
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the home')
@@ -47,14 +72,22 @@ export default function AddHome({ city, currency: cityCurrency, onBack, onAdded 
 
   return <form className="detail add-home" onSubmit={submit}>
     <button type="button" className="back-button" onClick={onBack}><ArrowLeft size={16} aria-hidden /> All homes</button>
-    <h2>Add a home</h2>
-    <p className="muted">Saved to data/my-homes.json on this computer, then shown with trip times like any other home.</p>
+    <h2>{imported ? `Add a home from ${imported.source}` : 'Add a home'}</h2>
+    {imported
+      ? <p className="muted">Filled in from the listing{imported.coordinates ? ', at its map pin' : ''}. Check it, then add it.</p>
+      : <p className="muted">Saved to data/my-homes.json on this computer, then shown with trip times like any other home.</p>}
+    {imported?.image && <img className="import-photo" src={imported.image} alt="" />}
+    {!imported && <div className="bookmarklet" hidden={!bookmarkletReady}>
+      <p><strong>From Rightmove, Zoopla or an agent’s site</strong></p>
+      <p className="muted small">Drag this button to your bookmarks bar. On a listing, click it and the home opens here, filled in.</p>
+      <a ref={bookmarklet} className="button" onClick={(event) => { event.preventDefault(); window.alert('Drag this button to your bookmarks bar, then click it on a listing page.') }}><Bookmark size={15} aria-hidden /> Send to houser</a>
+    </div>}
 
     <div className="field"><span>Address or street</span>
       {place
         ? <div className="anchor-row"><MapPin size={18} aria-hidden /><span className="anchor-text"><strong>{place.name}</strong>{place.detail && <small>{place.detail}</small>}</span>
           <button type="button" className="icon-button" aria-label="Change address" onClick={() => setPlace(null)}><X size={16} aria-hidden /></button></div>
-        : <PlaceSearch label="Address of the home" placeholder="Street, postcode or building…" near={city.coordinates} autoFocus onPick={setPlace} />}
+        : <PlaceSearch label="Address of the home" placeholder="Street, postcode or building…" near={city.coordinates} autoFocus initialQuery={imported?.address} onPick={setPlace} />}
       {far && <small className="field-error">That is more than {ADD_HOME_MAX_KM} km from {city.name}. Change the city first to add a home there.</small>}
     </div>
     <div className="field-row">
