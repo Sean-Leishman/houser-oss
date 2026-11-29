@@ -135,3 +135,8 @@ export interface Trip {
   km?: number | null
   routed: boolean
 }
+
+export interface PlaceTrip {
+  name: string
+  trip: Trip | null
+}

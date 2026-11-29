@@ -31,10 +31,11 @@ export interface MapViewProps {
   savedIds: Set<string>
   selected: Listing | null
   hoverId: string | null
-  anchor: Place | null
-  reach: ReachArea | null
+  anchors: Place[]
+  // One reach area per place; the map stays clear only where every place is in reach.
+  reach: ReachArea[]
   minutes: ReachMinutes
-  route: Route | null
+  routes: Route[]
   altRoute: Route | null
   transit: TransitData | null
   dailyPlaces: ChainMarker[]
@@ -47,7 +48,7 @@ export interface MapViewProps {
   onSelect: (id: string) => void
   onHover: (id: string | null) => void
   onPick: (at: Coordinates) => void
-  onAnchorMove: (at: Coordinates) => void
+  onAnchorMove: (index: number, at: Coordinates) => void
   onLineFilter: (index: number) => void
 }
 
@@ -194,7 +195,7 @@ export default function MapView(props: MapViewProps) {
   const ready = useRef(false)
   const latest = useRef(props)
   latest.current = props
-  const anchorMarker = useRef<Marker | null>(null)
+  const anchorMarkers = useRef<Marker[]>([])
   const popup = useRef<Popup | null>(null)
   const hovered = useRef<string | null>(null)
   const pendingLimits = useRef<{ zoom: number, bounds: Bounds } | null>(null)
@@ -268,14 +269,17 @@ export default function MapView(props: MapViewProps) {
 
   function syncReach() {
     const { reach, minutes } = latest.current
-    const area = reach?.features.find((feature) => feature.properties.minutes === minutes)
-    if (!area) { source('reach')?.setData(collection()); return }
-    const outlines = area.geometry.type === 'Polygon' ? [area.geometry.coordinates[0]] : area.geometry.coordinates.map((polygon) => polygon[0])
     const world = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]
-    source('reach')?.setData(collection<Geometry>([
-      { type: 'Feature', properties: { part: 'veil' }, geometry: { type: 'Polygon', coordinates: [world, ...outlines] } },
-      { type: 'Feature', properties: { part: 'edge' }, geometry: { type: 'MultiLineString', coordinates: outlines } },
-    ]))
+    // A veil per place: where they overlap the map fades further, so the clear part is in reach of all.
+    source('reach')?.setData(collection<Geometry>(reach.flatMap((areas) => {
+      const area = areas.features.find((feature) => feature.properties.minutes === minutes)
+      if (!area) return []
+      const outlines = area.geometry.type === 'Polygon' ? [area.geometry.coordinates[0]] : area.geometry.coordinates.map((polygon) => polygon[0])
+      return [
+        { type: 'Feature', properties: { part: 'veil' }, geometry: { type: 'Polygon', coordinates: [world, ...outlines] } },
+        { type: 'Feature', properties: { part: 'edge' }, geometry: { type: 'MultiLineString', coordinates: outlines } },
+      ]
+    })))
   }
 
   function syncDaily() {
@@ -287,9 +291,9 @@ export default function MapView(props: MapViewProps) {
   }
 
   function syncRoute() {
-    const { route, altRoute } = latest.current
+    const { routes, altRoute } = latest.current
     source('route')?.setData(collection([...(altRoute ? [{ type: 'Feature' as const, properties: { alt: true }, geometry: altRoute.geometry }] : []),
-      ...(route ? [{ type: 'Feature' as const, properties: {}, geometry: route.geometry }] : [])]))
+      ...routes.map((route) => ({ type: 'Feature' as const, properties: {}, geometry: route.geometry }))]))
   }
 
   function syncParks() {
@@ -406,7 +410,7 @@ export default function MapView(props: MapViewProps) {
       if (!pendingLimits.current) map.setMinZoom(coverView(map, cityView(latest.current.city.coordinates), latest.current.bottomInset).zoom)
     })
     observer.observe(container.current)
-    return () => { observer.disconnect(); ready.current = false; anchorMarker.current = null; map.remove(); mapRef.current = null }
+    return () => { observer.disconnect(); ready.current = false; anchorMarkers.current = []; map.remove(); mapRef.current = null }
   }, [])
 
   const appliedTheme = useRef(props.theme)
@@ -442,7 +446,7 @@ export default function MapView(props: MapViewProps) {
   useEffect(() => { if (ready.current) { syncParks(); syncLayers() } }, [props.parks])
   useEffect(() => { if (ready.current) syncLayers() }, [props.lineModes, props.places, props.lineFilter, props.selected])
   useEffect(() => { if (ready.current) syncReach() }, [props.reach, props.minutes])
-  useEffect(() => { if (ready.current) syncRoute() }, [props.route, props.altRoute])
+  useEffect(() => { if (ready.current) syncRoute() }, [props.routes, props.altRoute])
   useEffect(() => { if (ready.current) syncDaily() }, [props.dailyPlaces])
 
   useEffect(() => {
@@ -469,21 +473,23 @@ export default function MapView(props: MapViewProps) {
 
   useEffect(() => {
     const map = mapRef.current
-    const { anchor } = props
+    const markers = anchorMarkers.current
     if (!map) return
-    if (!anchor) { anchorMarker.current?.remove(); anchorMarker.current = null; return }
-    if (!anchorMarker.current) {
-      const node = element('div', 'anchor-pin')
-      node.append(element('span', 'anchor-dot'), element('span', 'anchor-label'))
-      node.title = 'Drag to adjust'
-      const marker = new Marker({ element: node, draggable: true, anchor: 'center' }).setLngLat(anchor.coordinates).addTo(map)
-      marker.on('dragend', () => { const at = marker.getLngLat(); latest.current.onAnchorMove([at.lng, at.lat]) })
-      anchorMarker.current = marker
-    }
-    anchorMarker.current.setLngLat(anchor.coordinates)
-    const label = anchorMarker.current.getElement().querySelector('.anchor-label')
-    if (label) label.textContent = anchor.name
-  }, [props.anchor])
+    while (markers.length > props.anchors.length) markers.pop()!.remove()
+    props.anchors.forEach((anchor, index) => {
+      if (!markers[index]) {
+        const node = element('div', 'anchor-pin')
+        node.append(element('span', 'anchor-dot'), element('span', 'anchor-label'))
+        node.title = 'Drag to adjust'
+        const marker = new Marker({ element: node, draggable: true, anchor: 'center' }).setLngLat(anchor.coordinates).addTo(map)
+        marker.on('dragend', () => { const at = marker.getLngLat(); latest.current.onAnchorMove(index, [at.lng, at.lat]) })
+        markers[index] = marker
+      }
+      markers[index].setLngLat(anchor.coordinates)
+      const label = markers[index].getElement().querySelector('.anchor-label')
+      if (label) label.textContent = anchor.name
+    })
+  }, [props.anchors])
 
   return <div ref={container} className="map" role="region" aria-label="Map of homes, transit lines and daily places" />
 }

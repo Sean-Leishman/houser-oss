@@ -14,7 +14,7 @@ import { mergeNetwork } from './network'
 import PlaceSearch from './PlaceSearch'
 import Popover from './Popover'
 import { savedStatuses, useSavedHomes, useStoredState, type SavedStatus } from './storage'
-import type { Coordinates, DailyPlace, HousingSource, JourneySlot, LineSet, Listing, ListingKind, ParkPolygon, Place, Poi, ReachArea, Route, TransitMode, TravelMode, Trip } from './types'
+import type { Coordinates, DailyPlace, HousingSource, JourneySlot, LineSet, Listing, ListingKind, ParkPolygon, Place, PlaceTrip, Poi, ReachArea, Route, TransitMode, TravelMode, Trip } from './types'
 
 const mapModule = import('./MapView')
 const MapView = lazy(() => mapModule)
@@ -38,6 +38,16 @@ const isPoint = (value: unknown) => Array.isArray(value) && value.length === 2 &
 const isPlace = (value: unknown) => Boolean(value) && typeof value === 'object' && isPoint((value as Place).coordinates) && typeof (value as Place).name === 'string'
 const isList = <T,>(options: readonly T[]) => (value: unknown) => Array.isArray(value) && value.every((item) => options.includes(item as T))
 const oneOf = <T,>(options: readonly T[]) => (value: unknown) => options.includes(value as T)
+// Each place costs a routing call for up to 500 homes, a reach area and four TfL journeys per home opened.
+const MAX_PLACES = 4
+const placeKey = (place: Place) => place.coordinates.map((value) => value.toFixed(4)).join(',')
+// Before several places, the one daily place was stored on its own.
+const legacyPlaces = (() => {
+  try { const value = JSON.parse(localStorage.getItem('houser.anchor') ?? 'null'); return isPlace(value) ? [value as Place] : [] } catch { return [] }
+})()
+// The longest trip decides: a home is only as close as its furthest daily place.
+const longest = (trips: PlaceTrip[]) => trips.length && trips.every(({ trip }) => trip)
+  ? trips.reduce((worst, { trip }) => trip!.minutes > worst.minutes ? trip! : worst, trips[0].trip!) : null
 const defaultChoices: PlaceChoices = { supermarket: { hidden: [], walk: false }, gym: { hidden: [], walk: false } }
 const isChoices = (value: unknown) => Boolean(value) && typeof value === 'object' && dailyKinds.every((kind) => {
   const choice = (value as PlaceChoices)[kind]
@@ -57,7 +67,8 @@ function useMedia(query: string) {
 
 export default function App() {
   const [city, setCity] = useStoredState<Place>('houser.city', ZURICH, isPlace)
-  const [anchor, setAnchor] = useStoredState<Place | null>('houser.anchor', null, (value) => value === null || (isPlace(value) && distanceKm((value as Place).coordinates, city.coordinates) <= 60))
+  const [anchors, setAnchors] = useStoredState<Place[]>('houser.anchors', legacyPlaces, (value) => Array.isArray(value) && value.length <= MAX_PLACES
+    && value.every((place) => isPlace(place) && distanceKm((place as Place).coordinates, city.coordinates) <= 60))
   const [mode, setMode] = useStoredState<TravelMode>('houser.mode', 'bike', oneOf(travelModes))
   const [minutes, setMinutes] = useStoredState<ReachMinutes>('houser.minutes', 30, oneOf(REACH_OPTIONS))
   const [budget, setBudget] = useStoredState<number | null>('houser.budget', null, (value) => value === null || (typeof value === 'number' && value > 0))
@@ -77,19 +88,21 @@ export default function App() {
   const [parks, setParks] = useState<ParkPolygon[] | null>(null)
   const [shownCount, setShownCount] = useState(PAGE_SIZE)
   const [transitState, setTransitState] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [trips, setTrips] = useState<Record<string, Trip>>({})
+  // Keyed by placeKey, then (for trips) by listing id.
+  const [trips, setTrips] = useState<Record<string, Record<string, Trip>>>({})
   const [tripsLoading, setTripsLoading] = useState(false)
-  const [reach, setReach] = useState<ReachArea | null>(null)
-  const [route, setRoute] = useState<Route | null>(null)
+  const [reach, setReach] = useState<Record<string, ReachArea>>({})
+  const [routes, setRoutes] = useState<Record<string, Route>>({})
   const [altRoute, setAltRoute] = useState<Route | null>(null)
-  const [journeys, setJourneys] = useState<JourneySlot[] | null>(null)
+  const [journeys, setJourneys] = useState<Record<string, JourneySlot[]>>({})
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [hoverId, setHoverId] = useState<string | null>(null)
   const [lineFilter, setLineFilter] = useState<number | null>(null)
   const [tab, setTab] = useState<'homes' | 'saved'>('homes')
   const [savedFilter, setSavedFilter] = useState<SavedStatus | 'all'>('all')
-  const [picking, setPicking] = useState(false)
-  const [editingAnchor, setEditingAnchor] = useState(false)
+  // Which place a map pick or search sets: an index into anchors, or anchors.length for a new one.
+  const [picking, setPicking] = useState<number | null>(null)
+  const [editingAnchor, setEditingAnchor] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
   const [sheet, setSheet] = useState<Sheet>('half')
   const { saved, toggle: toggleSaved, update: updateSaved, adoptLegacy } = useSavedHomes()
@@ -169,67 +182,75 @@ export default function App() {
 
   const transit = useMemo(() => rail || chains ? mergeNetwork(rail ?? noLines, bus, chains, pois) : null, [rail, bus, chains, pois])
 
-  const anchorKey = anchor ? anchor.coordinates.map((value) => value.toFixed(4)).join(',') : ''
+  const anchorsKey = anchors.map(placeKey).join('|')
+  const anchor = anchors[0] ?? null
   const listingsKey = useMemo(() => housing.listings.map((listing) => listing.id).join('|'), [housing.listings])
 
   useEffect(() => {
     setTrips({})
     setTripsLoading(false)
-    if (!anchor || mode === 'transit' || !housing.listings.length) return
+    if (!anchors.length || mode === 'transit' || !housing.listings.length) return
     const controller = new AbortController()
-    const list = [...housing.listings].sort((a, b) => distanceKm(a.coordinates, anchor.coordinates) - distanceKm(b.coordinates, anchor.coordinates)).slice(0, 500)
     const timer = setTimeout(() => {
       setTripsLoading(true)
-      fetchTrips(mode, anchor.coordinates, list.map((listing) => listing.coordinates), controller.signal).then(({ durations, distances }) => {
-        const next: Record<string, Trip> = {}
-        list.forEach((listing, index) => {
-          const seconds = durations[index]
-          if (seconds != null) next[listing.id] = { minutes: Math.max(1, Math.round(seconds / 60)), km: distances[index], routed: true }
-        })
-        setTrips(next)
-      }).catch(() => {}).finally(() => { if (!controller.signal.aborted) setTripsLoading(false) })
+      Promise.all(anchors.map((place) => {
+        const list = [...housing.listings].sort((a, b) => distanceKm(a.coordinates, place.coordinates) - distanceKm(b.coordinates, place.coordinates)).slice(0, 500)
+        return fetchTrips(mode, place.coordinates, list.map((listing) => listing.coordinates), controller.signal).then(({ durations, distances }) => {
+          const next: Record<string, Trip> = {}
+          list.forEach((listing, index) => {
+            const seconds = durations[index]
+            if (seconds != null) next[listing.id] = { minutes: Math.max(1, Math.round(seconds / 60)), km: distances[index], routed: true }
+          })
+          if (!controller.signal.aborted) setTrips((current) => ({ ...current, [placeKey(place)]: next }))
+        }).catch(() => {})
+      })).finally(() => { if (!controller.signal.aborted) setTripsLoading(false) })
     }, 200)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [anchorKey, mode, listingsKey])
+  }, [anchorsKey, mode, listingsKey])
 
   useEffect(() => {
-    setReach(null)
-    if (!anchor || mode === 'transit') return
+    setReach({})
+    if (!anchors.length || mode === 'transit') return
     const controller = new AbortController()
-    fetchReach(mode, anchor.coordinates, controller.signal).then(setReach).catch(() => {})
+    for (const place of anchors) fetchReach(mode, place.coordinates, controller.signal)
+      .then((area) => { if (!controller.signal.aborted) setReach((current) => ({ ...current, [placeKey(place)]: area })) }).catch(() => {})
     return () => controller.abort()
-  }, [anchorKey, mode])
+  }, [anchorsKey, mode])
 
   const selected = useMemo(() => housing.listings.find((listing) => listing.id === selectedId) ?? (selectedId ? saved[selectedId]?.listing : undefined) ?? null, [housing.listings, selectedId, saved])
 
   useEffect(() => {
-    setRoute(null)
+    setRoutes({})
     setAltRoute(null)
     if (!selected || !anchor || mode === 'transit') return
     const controller = new AbortController()
-    fetchRoute(mode, selected.coordinates, anchor.coordinates, controller.signal).then(setRoute).catch(() => {})
-    // A bike trip shows the other bike setting too, so fast and quiet can be compared on one card.
+    for (const place of anchors) fetchRoute(mode, selected.coordinates, place.coordinates, controller.signal)
+      .then((route) => { if (!controller.signal.aborted) setRoutes((current) => ({ ...current, [placeKey(place)]: route })) }).catch(() => {})
+    // A bike trip shows the other bike setting too, so fast and quiet can be compared on one card (first place only).
     const other = altModes[mode]
     if (other) fetchRoute(other, selected.coordinates, anchor.coordinates, controller.signal).then(setAltRoute).catch(() => {})
     return () => controller.abort()
-  }, [selected?.id, anchorKey, mode])
+  }, [selected?.id, anchorsKey, mode])
 
   useEffect(() => {
-    setJourneys(null)
+    setJourneys({})
     // TfL plans London journeys, National Rail included; elsewhere transit stays a distance estimate.
-    if (!selected || !anchor || city.countryCode !== 'GB') return
+    if (!selected || !anchors.length || city.countryCode !== 'GB') return
     const controller = new AbortController()
-    fetchJourneys(selected.coordinates, anchor.coordinates, controller.signal).then((result) => setJourneys(result.slots)).catch(() => {})
+    for (const place of anchors) fetchJourneys(selected.coordinates, place.coordinates, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) setJourneys((current) => ({ ...current, [placeKey(place)]: result.slots })) }).catch(() => {})
     return () => controller.abort()
-  }, [selected?.id, anchorKey, city.countryCode])
+  }, [selected?.id, anchorsKey, city.countryCode])
 
   const accessIndex = useMemo(() => transit ? indexTransit(transit) : null, [transit])
   const access = useMemo(() => accessForListings(housing.listings, accessIndex, placeChoices), [housing.listings, accessIndex, placeChoices])
   const dailyPlaces = useMemo(() => accessIndex ? shownPlaces(accessIndex, placeChoices) : [], [accessIndex, placeChoices])
   const walkLimits = dailyKinds.filter((kind) => placeChoices[kind].walk)
   const walkLimited = walkLimits.length > 0
-  const tripOf = useCallback((listing: Listing): Trip | null => !anchor || distanceKm(listing.coordinates, anchor.coordinates) > 80 ? null
-    : trips[listing.id] ?? { minutes: estimateMinutes(listing.coordinates, anchor.coordinates, mode), routed: false }, [anchor, trips, mode])
+  const tripsOf = useCallback((listing: Listing): PlaceTrip[] => anchors.map((place) => ({ name: place.name,
+    trip: distanceKm(listing.coordinates, place.coordinates) > 80 ? null
+      : trips[placeKey(place)]?.[listing.id] ?? { minutes: estimateMinutes(listing.coordinates, place.coordinates, mode), routed: false } })), [anchors, trips, mode])
+  const tripOf = useCallback((listing: Listing) => longest(tripsOf(listing)), [tripsOf])
 
   const area = useMemo(() => loadedArea(city.coordinates), [city.coordinates[0], city.coordinates[1]])
   const matching = useMemo(() => housing.listings.filter((listing) =>
@@ -277,25 +298,30 @@ export default function App() {
     setCity({ ...place, city: place.city || place.name })
     setSelectedId(null)
     setLineFilter(null)
-    setPicking(false)
-    if (anchor && distanceKm(anchor.coordinates, place.coordinates) > 60) setAnchor(null)
+    setPicking(null)
+    setAnchors(anchors.filter((item) => distanceKm(item.coordinates, place.coordinates) <= 60))
   }
 
-  const naming = useRef<AbortController | null>(null)
-  const nameAnchor = (at: Coordinates) => {
-    setAnchor({ id: `pin:${at.join(',')}`, name: 'Pinned place', detail: '', coordinates: at })
-    naming.current?.abort()
-    const controller = new AbortController()
-    naming.current = controller
-    placeAt(at, controller.signal).then((place) => {
-      if (place) setAnchor((current) => current && current.coordinates[0] === at[0] && current.coordinates[1] === at[1] ? { ...place, id: `pin:${at.join(',')}` } : current)
+  // index === anchors.length adds a place.
+  const setAnchorAt = (index: number, place: Place) => setAnchors((current) => {
+    const next = [...current]
+    next[Math.min(index, current.length)] = place
+    return next
+  })
+  const removeAnchor = (index: number) => setAnchors((current) => current.filter((_, at) => at !== index))
+  const nameAnchor = (index: number, at: Coordinates) => {
+    const id = `pin:${at.join(',')}`
+    setAnchorAt(index, { id, name: 'Pinned place', detail: '', coordinates: at })
+    // The pin keeps its id until named, so a place moved or removed meanwhile is left alone.
+    placeAt(at, new AbortController().signal).then((place) => {
+      if (place) setAnchors((current) => current.map((item) => item.id === id ? { ...place, id } : item))
     }).catch(() => {})
   }
 
   const selectListing = useCallback((id: string) => {
     if (!selectedId) listScroll.current = scroller.current?.scrollTop ?? 0
     setSelectedId(id)
-    setPicking(false)
+    setPicking(null)
     if (isMobile) setSheet('half')
     requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0 }))
   }, [selectedId, isMobile])
@@ -306,8 +332,8 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!picking) return
-    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setPicking(false) }
+    if (picking === null) return
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setPicking(null) }
     window.addEventListener('keydown', cancel)
     return () => window.removeEventListener('keydown', cancel)
   }, [picking])
@@ -326,6 +352,12 @@ export default function App() {
   if (lineFilter != null) quickFixes.push({ label: 'Any line', action: () => setLineFilter(null) })
   if (walkLimited) quickFixes.push({ label: 'Drop the 10-min walk limit', action: dropWalkLimits })
 
+  const placeEditor = (index: number) => <div key={`edit:${index}`} className="anchor-edit">
+    <PlaceSearch label="Work, school or another daily place" placeholder={index ? 'Another place: gym, school, a friend…' : 'Work, school, a friend…'} near={city.coordinates} autoFocus={editingAnchor === index}
+      onPick={(place) => { setAnchorAt(index, place); setEditingAnchor(null) }} onCancel={() => setEditingAnchor(null)} />
+    <button type="button" className={`button subtle ${picking === index ? 'on' : ''}`} onClick={() => { setPicking(picking === index ? null : index); setEditingAnchor(null) }}><Crosshair size={16} aria-hidden /> Pick on map</button>
+  </div>
+
   const homeList = () => {
     if (housing.state === 'loading' && !housing.listings.length) return <div className="card-skeletons" aria-label="Loading homes">{[0, 1, 2].map((item) => <div key={item} className="card-skeleton" />)}</div>
     if (!housing.listings.length) return <div className="empty">
@@ -338,12 +370,12 @@ export default function App() {
       </div>
     </div>
     if (!visible.length) return <div className="empty">
-      <p><strong>No homes match{anchor ? ` within ${minutes} min ${modeVerbs[mode]}` : ''}.</strong></p>
+      <p><strong>No homes match{anchor ? ` within ${minutes} min ${modeVerbs[mode]}${anchors.length > 1 ? ' of every place' : ''}` : ''}.</strong></p>
       {quickFixes.length > 0 && <div className="empty-actions">{quickFixes.map((fix) => <button key={fix.label} type="button" className="button" onClick={fix.action}>{fix.label}</button>)}</div>}
     </div>
     const rest = visible.length - shownCount
     return <div className="cards">
-      {visible.slice(0, shownCount).map((listing) => <ListingCard key={listing.id} listing={listing} trip={tripOf(listing)} mode={mode} access={access.get(listing.id)} lineModes={lineModes}
+      {visible.slice(0, shownCount).map((listing) => <ListingCard key={listing.id} listing={listing} trips={tripsOf(listing)} mode={mode} access={access.get(listing.id)} lineModes={lineModes}
         saved={savedIds.has(listing.id)} status={saved[listing.id]?.status} selected={listing.id === selectedId} hovered={listing.id === hoverId}
         onSelect={selectListing} onHover={setHoverId} onToggleSave={toggleSaved} />)}
       {rest > 0 && <button type="button" className="button more" onClick={() => setShownCount(shownCount + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, rest)} more <small>of {rest.toLocaleString('en')}</small></button>}
@@ -359,7 +391,7 @@ export default function App() {
         {savedStatuses.map((option) => { const count = savedList.filter((entry) => entry.status === option.id).length
           return count ? <button key={option.id} type="button" className={`chip ${savedFilter === option.id ? 'on' : ''}`} onClick={() => setSavedFilter(option.id)}>{option.label} <small>{count}</small></button> : null })}
       </div>
-      <div className="cards">{shown.map(({ listing, status }) => <ListingCard key={listing.id} listing={listing} trip={tripOf(listing)} mode={mode} access={access.get(listing.id)} lineModes={lineModes}
+      <div className="cards">{shown.map(({ listing, status }) => <ListingCard key={listing.id} listing={listing} trips={tripsOf(listing)} mode={mode} access={access.get(listing.id)} lineModes={lineModes}
         saved status={status} selected={listing.id === selectedId} hovered={listing.id === hoverId} onSelect={selectListing} onHover={setHoverId} onToggleSave={toggleSaved} />)}</div>
     </>
   }
@@ -381,23 +413,22 @@ export default function App() {
       <div className="panel-scroll" ref={scroller}>
         {adding ? <AddHome city={city} currency={newHomeCurrency} onBack={() => setAdding(false)}
           onAdded={(listing) => { setAdding(false); setTab('homes'); loadHousing(); setSelectedId(listing.id) }} />
-          : selected ? <ListingDetail busShown={needBus} listing={selected} trip={tripOf(selected)} route={route} altRoute={altRoute} journeys={journeys} mode={mode} anchor={anchor} accessIndex={accessIndex} choices={placeChoices}
+          : selected ? <ListingDetail busShown={needBus} listing={selected} altRoute={altRoute} mode={mode} accessIndex={accessIndex}
+          trips={tripsOf(selected).map(({ trip }, index) => ({ place: anchors[index], trip, route: routes[placeKey(anchors[index])] ?? null, journeys: journeys[placeKey(anchors[index])] ?? null }))} choices={placeChoices}
           saved={saved[selected.id]} onBack={closeDetail} onRemove={selected.id.startsWith('mine:') ? () => removeHome(selected.id).then(() => { closeDetail(); loadHousing() }) : undefined} onToggleSave={toggleSaved} onUpdateSaved={updateSaved} />
           : <>
             <section className="trip" aria-labelledby="trip-title">
               <h2 id="trip-title" className="section-title">Where do you go every day?</h2>
-              {anchor && !editingAnchor
-                ? <div className="anchor-row">
+              <div className="anchor-list">
+                {anchors.map((place, index) => editingAnchor === index ? placeEditor(index) : <div key={place.id} className="anchor-row">
                   <MapPin size={18} aria-hidden />
-                  <span className="anchor-text"><strong>{anchor.name}</strong>{anchor.detail && <small>{anchor.detail}</small>}</span>
-                  <button type="button" className="icon-button" aria-label="Change place" onClick={() => setEditingAnchor(true)}><Pencil size={16} aria-hidden /></button>
-                  <button type="button" className="icon-button" aria-label="Remove place" onClick={() => setAnchor(null)}><X size={16} aria-hidden /></button>
-                </div>
-                : <div className="anchor-edit">
-                  <PlaceSearch label="Work, school or another daily place" placeholder="Work, school, a friend…" near={city.coordinates} autoFocus={editingAnchor}
-                    onPick={(place) => { setAnchor(place); setEditingAnchor(false) }} onCancel={() => setEditingAnchor(false)} />
-                  <button type="button" className={`button subtle ${picking ? 'on' : ''}`} onClick={() => { setPicking(!picking); setEditingAnchor(false) }}><Crosshair size={16} aria-hidden /> Pick on map</button>
-                </div>}
+                  <span className="anchor-text"><strong>{place.name}</strong>{place.detail && <small>{place.detail}</small>}</span>
+                  <button type="button" className="icon-button" aria-label={`Change ${place.name}`} onClick={() => setEditingAnchor(index)}><Pencil size={16} aria-hidden /></button>
+                  <button type="button" className="icon-button" aria-label={`Remove ${place.name}`} onClick={() => removeAnchor(index)}><X size={16} aria-hidden /></button>
+                </div>)}
+                {!anchors.length || editingAnchor === anchors.length || picking === anchors.length ? placeEditor(anchors.length)
+                  : anchors.length < MAX_PLACES && editingAnchor === null && <button type="button" className="button subtle add-place" onClick={() => setEditingAnchor(anchors.length)}><Plus size={15} aria-hidden /> Add another place</button>}
+              </div>
               <div className="segmented" role="radiogroup" aria-label="How you travel">
                 {travelModes.map((item) => { const Icon = modeIcons[item]
                   return <button key={item} type="button" role="radio" aria-checked={mode === item} className={mode === item ? 'on' : ''} onClick={() => setMode(item)}><Icon size={17} aria-hidden />{modeLabels[item]}</button> })}
@@ -409,7 +440,7 @@ export default function App() {
               </div>
               {anchor && <p className="hint">
                 {mode === 'transit' ? <><Info size={14} aria-hidden /> Transit times are rough estimates from distance.</>
-                  : <><span className="reach-swatch" aria-hidden /> Faded areas are more than {minutes} min away{tripsLoading ? ' · routing…' : ''}</>}
+                  : <><span className="reach-swatch" aria-hidden /> {anchors.length > 1 ? `Clear areas are within ${minutes} min of every place` : `Faded areas are more than ${minutes} min away`}{tripsLoading ? ' · routing…' : ''}</>}
               </p>}
             </section>
 
@@ -467,16 +498,17 @@ export default function App() {
     <main className="map-wrap">
       <Suspense fallback={<div className="map" />}>
         <MapView theme={dark ? 'dark' : 'light'} city={city} listings={tab === 'saved' ? savedListings : visible} savedIds={savedIds}
-          selected={selected} hoverId={hoverId} anchor={anchor} reach={reach} minutes={minutes} route={route} altRoute={altRoute} transit={transit} dailyPlaces={dailyPlaces}
-          parks={parks} lineModes={lineModes} places={places} lineFilter={lineFilter} picking={picking} bottomInset={isMobile ? sheetHeight : 0}
-          onSelect={selectListing} onHover={setHoverId} onPick={(at) => { nameAnchor(at); setPicking(false) }} onAnchorMove={nameAnchor}
+          selected={selected} hoverId={hoverId} anchors={anchors} reach={anchors.flatMap((place) => reach[placeKey(place)] ?? [])} minutes={minutes}
+          routes={anchors.flatMap((place) => routes[placeKey(place)] ?? [])} altRoute={altRoute} transit={transit} dailyPlaces={dailyPlaces}
+          parks={parks} lineModes={lineModes} places={places} lineFilter={lineFilter} picking={picking !== null} bottomInset={isMobile ? sheetHeight : 0}
+          onSelect={selectListing} onHover={setHoverId} onPick={(at) => { if (picking !== null) nameAnchor(picking, at); setPicking(null) }} onAnchorMove={nameAnchor}
           onLineFilter={(index) => { setLineFilter(index); setTab('homes'); setSelectedId(null) }} />
       </Suspense>
       <LayerLegend lineModes={lineModes} places={places} lineCounts={lineCounts} transitState={transitState} collapsed={isMobile}
         chains={accessIndex?.chains ?? { supermarket: [], gym: [] }} chainColor={(kind, chain) => accessIndex ? chainColor(accessIndex, kind, chain) : '#888'} choices={placeChoices}
         onToggleMode={(item) => setLineModes(toggleIn(lineModes, item))} onTogglePlace={(item) => setPlaces(toggleIn(places, item))}
         onChoose={(kind, choice) => setPlaceChoices({ ...placeChoices, [kind]: choice })} />
-      {picking && <div className="pick-banner" role="status"><Crosshair size={16} aria-hidden /> Click the map where you go every day <button type="button" className="link-button" onClick={() => setPicking(false)}>Cancel</button></div>}
+      {picking !== null && <div className="pick-banner" role="status"><Crosshair size={16} aria-hidden /> Click the map where you go every day <button type="button" className="link-button" onClick={() => setPicking(null)}>Cancel</button></div>}
     </main>
   </div>
 }

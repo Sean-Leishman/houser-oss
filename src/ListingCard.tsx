@@ -4,7 +4,7 @@ import { cardLines, dailyKinds, OTHER_CHAIN, type Access } from './access'
 import { formatDistance } from './geo'
 import { availability, listingFacts, money } from './format'
 import LineBadge from './LineBadge'
-import type { Listing, TransitMode, TravelMode, Trip } from './types'
+import type { Listing, PlaceTrip, TransitMode, TravelMode } from './types'
 import type { SavedStatus } from './storage'
 
 export const modeIcons = { walk: Footprints, bike: Bike, quiet: Leaf, transit: TramFront, car: CarFront }
@@ -12,7 +12,8 @@ export const placeIcons = { supermarket: ShoppingBasket, gym: Dumbbell }
 
 interface Props {
   listing: Listing
-  trip: Trip | null
+  // One per daily place, in the order they were added.
+  trips: PlaceTrip[]
   mode: TravelMode
   access?: Access
   lineModes: TransitMode[]
@@ -25,7 +26,7 @@ interface Props {
   onToggleSave: (listing: Listing) => void
 }
 
-function ListingCard({ listing, trip, mode, access, lineModes, saved, status, selected, hovered, onSelect, onHover, onToggleSave }: Props) {
+function ListingCard({ listing, trips, mode, access, lineModes, saved, status, selected, hovered, onSelect, onHover, onToggleSave }: Props) {
   const ModeIcon = modeIcons[mode]
   const facts = listingFacts(listing)
   const when = availability(listing.availableFrom)
@@ -37,7 +38,8 @@ function ListingCard({ listing, trip, mode, access, lineModes, saved, status, se
         {facts && <span className="card-facts">{facts}</span>}
         <span className="card-address">{listing.address || listing.title}{when ? ` · ${when}` : ''}</span>
         <span className="card-data">
-          {trip && <span className="card-trip" title={trip.routed ? 'Routed trip time' : 'Estimated from distance'}><ModeIcon size={14} aria-hidden />{trip.routed ? '' : '≈'}{trip.minutes} min</span>}
+          {trips.some(({ trip }) => trip) && <span className="card-trip" title={trips.map(({ name, trip }) => `${name}: ${trip ? `${trip.routed ? '' : '≈ '}${trip.minutes} min` : 'too far'}`).join('\n')}>
+            <ModeIcon size={14} aria-hidden />{trips.map(({ trip }) => trip ? `${trip.routed ? '' : '≈'}${trip.minutes}` : '–').join(' · ')} min</span>}
           {cardLines(access, 2, lineModes).map((entry) => <span key={entry.index} className="line-near"><LineBadge line={entry.line} />{formatDistance(entry.km)}</span>)}
           {access && access.food > 0 && <span className="place-near" title="Greengrocers, butchers, bakers, fishmongers, delis and markets within a 10-minute walk"><Carrot size={14} aria-hidden />{access.food} food shops</span>}
           {dailyKinds.map((kind) => {

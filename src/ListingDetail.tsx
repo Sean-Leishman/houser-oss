@@ -12,12 +12,10 @@ import type { JourneySlot, Listing, Place, Route, TravelMode, Trip } from './typ
 interface Props {
   busShown: boolean
   listing: Listing
-  trip: Trip | null
-  route: Route | null
+  // One per daily place. altRoute is the other bike setting to the first place.
+  trips: { place: Place, trip: Trip | null, route: Route | null, journeys: JourneySlot[] | null }[]
   altRoute: Route | null
-  journeys: JourneySlot[] | null
   mode: TravelMode
-  anchor: Place | null
   accessIndex: AccessIndex | null
   choices: PlaceChoices
   saved?: SavedHome
@@ -32,7 +30,7 @@ const foodLabels: Record<string, [string, string]> = {
   deli: ['deli', 'delis'], cheese: ['cheese shop', 'cheese shops'], seafood: ['fishmonger', 'fishmongers'], marketplace: ['market', 'markets'],
 }
 
-export default function ListingDetail({ busShown, listing, trip, route, altRoute, journeys, mode, anchor, accessIndex, choices, saved, onBack, onRemove, onToggleSave, onUpdateSaved }: Props) {
+export default function ListingDetail({ busShown, listing, trips, altRoute, mode, accessIndex, choices, saved, onBack, onRemove, onToggleSave, onUpdateSaved }: Props) {
   const ModeIcon = modeIcons[mode]
   const stops = accessIndex ? nearbyStops(listing.coordinates, accessIndex) : []
   const daily = !accessIndex ? [] : dailyKinds.flatMap((kind) =>
@@ -46,10 +44,7 @@ export default function ListingDetail({ busShown, listing, trip, route, altRoute
     fetchGyms(listing.coordinates, controller.signal).then((data) => setGyms(data.gyms)).catch(() => {})
     return () => controller.abort()
   }, [listing.id])
-  // In transit mode the TfL 08:30 journey is the real door-to-door time.
-  const planned = mode === 'transit' ? journeys?.find((slot) => slot.id === 'morning')?.journey : null
-  const minutes = planned ? planned.door : route ? Math.round(route.duration / 60) : trip?.minutes
-  const routed = Boolean(planned) || Boolean(route) || Boolean(trip?.routed)
+  const several = trips.length > 1
   const facts: [string, string][] = [
     ['Type', listing.kind ? kindLabels[listing.kind] : ''],
     ['Rooms', homeRooms(listing) ? roomsLabel(homeRooms(listing)!) : ''],
@@ -79,23 +74,33 @@ export default function ListingDetail({ busShown, listing, trip, route, altRoute
     {known.length > 0 && <dl className="facts">{known.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
 
     <section className="detail-section">
-      <h3>Your trip</h3>
-      {anchor && minutes != null
-        ? <p className="trip-line"><ModeIcon size={18} aria-hidden /><span><strong>{routed ? '' : '≈ '}{minutes} min</strong> {modeVerbs[mode]} to {anchor.name}
-          {planned && <small> · weekday 08:30 from TfL</small>}
-          {route && <small>{routeFacts(route)}</small>}
-          {altRoute && <small className="block">{modeLabels[altModes[mode]!]} route: {Math.round(altRoute.duration / 60)} min{routeFacts(altRoute)} (dashed on the map)</small>}
-          {!routed && <small className="block">{mode === 'transit' ? 'Rough estimate from distance. Check the operator’s journey planner.' : 'Estimate from distance. Routed times cover the 500 homes nearest your place.'}</small>}</span></p>
-        : <p className="muted">Add where you go every day to see trip times.</p>}
+      <h3>{several ? 'Your trips' : 'Your trip'}</h3>
+      {trips.length ? trips.map(({ place, trip, route, journeys }, index) => {
+        // In transit mode the TfL 08:30 journey is the real door-to-door time.
+        const planned = mode === 'transit' ? journeys?.find((slot) => slot.id === 'morning')?.journey : null
+        const minutes = planned ? planned.door : route ? Math.round(route.duration / 60) : trip?.minutes
+        const routed = Boolean(planned) || Boolean(route) || Boolean(trip?.routed)
+        const alt = index === 0 ? altRoute : null
+        return <p key={place.id} className="trip-line"><ModeIcon size={18} aria-hidden />
+          {minutes == null ? <span><strong>Too far</strong> to {place.name}</span>
+            : <span><strong>{routed ? '' : '≈ '}{minutes} min</strong> {modeVerbs[mode]} to {place.name}
+            {planned && <small> · weekday 08:30 from TfL</small>}
+            {route && <small>{routeFacts(route)}</small>}
+            {alt && <small className="block">{modeLabels[altModes[mode]!]} route: {Math.round(alt.duration / 60)} min{routeFacts(alt)} (dashed on the map)</small>}
+            {!routed && <small className="block">{mode === 'transit' ? 'Rough estimate from distance. Check the operator’s journey planner.' : 'Estimate from distance. Routed times cover the 500 homes nearest each place.'}</small>}</span>}</p>
+      }) : <p className="muted">Add where you go every day to see trip times.</p>}
     </section>
 
-    {anchor && journeys?.some((slot) => slot.journey) && <section className="detail-section">
+    {trips.some(({ journeys }) => journeys?.some((slot) => slot.journey)) && <section className="detail-section">
       <h3>By public transport</h3>
-      <ul className="stop-list">{journeys.map(({ id, label, direction, journey }) => <li key={id}>
-        <span>{label} · {direction === 'there' ? `to ${anchor.name}` : 'home'}
-          {journey && <small className="block">{journey.wait} min wait · {journey.walk} walk · {journey.ride} ride{journey.lines.length > 0 && ` · ${journey.lines.join(', ')}`}</small>}</span>
-        <span>{journey ? <><strong>{journey.door} min</strong><small className="block">arrive {journey.arrive}</small></> : <small>No journey</small>}</span>
-      </li>)}</ul>
+      {trips.filter(({ journeys }) => journeys?.some((slot) => slot.journey)).map(({ place, journeys }) => <div key={place.id}>
+        {several && <p className="journey-place"><strong>{place.name}</strong></p>}
+        <ul className="stop-list">{journeys!.map(({ id, label, direction, journey }) => <li key={id}>
+          <span>{label} · {direction === 'there' ? `to ${place.name}` : 'home'}
+            {journey && <small className="block">{journey.wait} min wait · {journey.walk} walk · {journey.ride} ride{journey.lines.length > 0 && ` · ${journey.lines.join(', ')}`}</small>}</span>
+          <span>{journey ? <><strong>{journey.door} min</strong><small className="block">arrive {journey.arrive}</small></> : <small>No journey</small>}</span>
+        </li>)}</ul>
+      </div>)}
       <small className="muted">Door to door from TfL, National Rail included, for the coming week.</small>
     </section>}
 
