@@ -8,7 +8,7 @@ test('reads a Rightmove page model', () => {
   const home = parseListing({ ...base, host: 'www.rightmove.co.uk', url: 'https://www.rightmove.co.uk/properties/123#/?channel=RES_LET',
     title: '2 bedroom flat to rent in Glenhill Close, London, N3',
     meta: { 'og:image': 'https://media.rightmove.co.uk/a.jpg' },
-    pageModel: { propertyData: { prices: { primaryPrice: '£1,800 pcm', secondaryPrice: '£415 pw' }, address: { displayAddress: 'Glenhill Close, London, N3' },
+    pageModel: { propertyData: { prices: { primaryPrice: '£1,800 pcm', secondaryPrice: '£415 pw' }, address: { displayAddress: 'Glenhill Close, London, N3', outcode: 'N3' },
       location: { latitude: 51.6012, longitude: -0.1923 }, bedrooms: 2, propertySubType: 'Flat', images: [{ url: 'https://media.rightmove.co.uk/b.jpg' }],
       lettings: { letAvailableDate: '01/12/2026', furnishType: 'Unfurnished' }, sizings: [{ unit: 'sqft', minimumSize: 646 }, { unit: 'sqm', minimumSize: 60 }] } } }, '2026-11-29')
   assert.deepEqual(home, { source: 'Rightmove', url: 'https://www.rightmove.co.uk/properties/123', title: '2 bedroom flat to rent in Glenhill Close, London, N3',
@@ -26,6 +26,13 @@ test('reads Rightmove\'s flattened __PAGE_MODEL', () => {
   assert.equal(home.address, 'Eastwood Street, London, SW16')
   assert.deepEqual(home.coordinates, [-0.144628, 51.419587])
   assert.deepEqual([home.price, home.bedrooms, home.kind, home.availableFrom], [1950, 2, 'apartment', '2026-11-29'])
+})
+
+test('reads whether a Rightmove listing is let or taken down', () => {
+  const status = (propertyData) => parseListing({ ...base, pageModel: { propertyData: { prices: { primaryPrice: '£900 pcm' }, ...propertyData } } }, '2026-11-29').status
+  assert.equal(status({ status: { published: true, archived: false }, tags: [] }), undefined)
+  assert.equal(status({ status: { published: true, archived: false }, tags: ['LET_AGREED'] }), 'let')
+  assert.equal(status({ status: { published: false, archived: true }, tags: [] }), 'gone')
 })
 
 test('turns a weekly rent into a monthly one and reads "Now" as today', () => {

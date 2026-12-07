@@ -115,7 +115,8 @@ export function parseListing(raw, today) {
   const addressOf = (value) => typeof value === 'string' ? str(value)
     : value && typeof value === 'object' ? [value.streetAddress, value.addressLocality, value.postalCode].map(str).filter(Boolean).join(', ') || null : null
   const postcode = [property?.address?.outcode, property?.address?.incode].map(str).filter(Boolean).join(' ')
-  const address = (str(property?.address?.displayAddress) && [property.address.displayAddress, postcode].map(str).filter(Boolean).join(', ')) ?? ld.map((item) => addressOf(item.address)).find(Boolean) ?? null
+  const display = str(property?.address?.displayAddress)
+  const address = (display && (postcode && !display.includes(postcode) ? `${display}, ${postcode}` : display)) ?? ld.map((item) => addressOf(item.address)).find(Boolean) ?? null
 
   const described = [property?.propertySubType, ...ld.map((item) => [].concat(item['@type'] ?? []).join(' ')), meta['og:title'], raw.title].filter(Boolean).join(' ').toLowerCase()
   const kind = /\bstudio\b/.test(described) ? 'studio'
@@ -152,9 +153,18 @@ export function parseListing(raw, today) {
   const title = str(String(str(raw.title) ?? meta['og:title'] ?? '').split(/ [|–-] (?=[^|–-]*$)/)[0])?.slice(0, 200) ?? undefined
   const url = https(String(raw.url || '').split('#')[0]) ?? undefined
 
+  // Rightmove's "Added on 01/10/2026" (a reduced listing says "Reduced on" and loses it).
+  const added = /^Added on (\d{2})\/(\d{2})\/(\d{4})$/.exec(str(property?.listingHistory?.listingUpdateReason) ?? '')
+  const listedOn = added ? `${added[3]}-${added[2]}-${added[1]}` : undefined
+
+  // Rightmove keeps a taken listing's page up: "let agreed" is a tag, a withdrawn one is unpublished or archived.
+  const tags = (property?.tags ?? []).map((tag) => String(tag).toUpperCase())
+  const status = property?.status && (property.status.archived || property.status.published === false) ? 'gone'
+    : tags.some((tag) => /LET_AGREED|UNDER_OFFER|SOLD_STC/.test(tag)) ? 'let' : undefined
+
   if (!rent && !coordinates && !address) return null
   const home = { source, url, title, address: address ?? undefined, coordinates: coordinates ?? undefined, price: rent?.price, currency: rent?.currency,
-    kind, bedrooms: bedrooms ?? undefined, areaM2: areaM2 ? Math.round(areaM2) : undefined, furnished, availableFrom, image }
+    kind, bedrooms: bedrooms ?? undefined, areaM2: areaM2 ? Math.round(areaM2) : undefined, furnished, availableFrom, listedOn, image, status }
   return Object.fromEntries(Object.entries(home).filter(([, value]) => value !== undefined && value !== null && value !== ''))
 }
 

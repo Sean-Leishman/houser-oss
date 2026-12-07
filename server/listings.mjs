@@ -27,6 +27,8 @@ export function cleanListing(item, file) {
     furnished: typeof item.furnished === 'boolean' ? item.furnished : null,
     image: https(item.image) ?? '', source: file.source, sourceUrl: https(item.sourceUrl) ?? undefined,
     availableFrom: typeof item.availableFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.availableFrom) ? item.availableFrom : undefined,
+    // Set by npm run homes:check: let agreed, or taken down. Kept in the file, left off the map.
+    status: ['let', 'gone'].includes(item.status) ? item.status : undefined,
     lastSeenAt: new Date(file.fetchedAt).toISOString(),
   }
 }
@@ -106,7 +108,8 @@ export function createListingService({ dir = dataDir, connectors = registered } 
 
   async function coverage() {
     const files = await load()
-    const sources = files.map((file) => ({ name: file.source, file: file.name, count: file.listings.length, skipped: file.skipped, fetchedAt: file.fetchedAt || null,
+    const sources = files.map((file) => ({ name: file.source, file: file.name, count: file.listings.length, skipped: file.skipped,
+      unavailable: file.listings.filter((listing) => listing.status).length, fetchedAt: file.fetchedAt || null,
       countries: [...new Set(file.listings.map((listing) => listing.country).filter(Boolean))].sort(), ...(file.error ? { error: file.error } : {}) }))
     return { sources, countries: [...new Set(sources.flatMap((source) => source.countries))].sort() }
   }
@@ -121,7 +124,7 @@ export function createListingService({ dir = dataDir, connectors = registered } 
     if (broken && !files.some((file) => file.listings.length)) return { status: 503, body: { mode: 'unavailable', sources: [], reason: broken.error } }
     const { bounds } = transitArea(query.center[0], query.center[1])
     const [west, south, east, north] = bounds
-    const inArea = ({ coordinates: [lon, lat] }) => lon >= west && lon <= east && lat >= south && lat <= north
+    const inArea = ({ coordinates: [lon, lat], status }) => !status && lon >= west && lon <= east && lat >= south && lat <= north
     const seen = new Set()
     const found = files.map((file) => ({ file, listings: file.listings.filter((listing) => inArea(listing) && !seen.has(listing.id) && seen.add(listing.id)) }))
     const shown = found.filter(({ listings }) => listings.length)

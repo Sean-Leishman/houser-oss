@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "start": "node server/index.mjs",
     "test": "node --test \"server/**/*.test.mjs\"",
-    "homes:fetch": "node server/fetch-homes.mjs"
+    "homes:fetch": "node server/fetch-homes.mjs",
+    "homes:alerts": "node server/rightmove-alerts.mjs",
+    "homes:check": "node server/check-homes.mjs"
   },
   "dependencies": {
     "lucide-react": "0.544.0",

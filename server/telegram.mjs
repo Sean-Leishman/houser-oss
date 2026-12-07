@@ -8,25 +8,9 @@
 // The bot fetches only the page you sent it, once, as houser (honest User-Agent). When the page
 // is missing the rent or the map position, it replies with a link to the filled-in form instead.
 import { parseListing } from './bookmarklet.mjs'
-import { USER_AGENT } from './cache.mjs'
-import { gatherFromHtml } from './listing-page.mjs'
+import { fetchListingPage, toListing } from './listing-page.mjs'
 
-const MAX_PAGE = 6_000_000
 const MAX_LINKS = 5
-
-async function readText(response, maxBytes) {
-  const reader = response.body.getReader()
-  const chunks = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.length
-    if (size > maxBytes) { await reader.cancel(); throw new Error('the page is too large') }
-    chunks.push(value)
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
 
 const money = (price, currency) => new Intl.NumberFormat('en-GB', { style: 'currency', currency, maximumFractionDigits: 0 }).format(price)
 
@@ -43,9 +27,7 @@ export function createTelegramHandler({ homes, publicUrl, chats, fetchImpl = fet
   async function addFromLink(link, said) {
     let page
     try {
-      const response = await fetchImpl(link, { headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(20_000) })
-      if (!response.ok) return finishFromMessage(link, `HTTP ${response.status}`, said)
-      page = gatherFromHtml(await readText(response, MAX_PAGE), response.url || link)
+      page = await fetchListingPage(link, fetchImpl)
     } catch (error) {
       return finishFromMessage(link, error.message, said)
     }
@@ -58,11 +40,7 @@ export function createTelegramHandler({ homes, publicUrl, chats, fetchImpl = fet
     const missing = [!home.price && 'the rent', !home.currency && 'the currency', !home.coordinates && 'the map position'].filter(Boolean)
     if (missing.length) return `Couldn't read ${missing.join(' or ')} from that page. Finish it here:\n${linkTo(`/?import=${encodeURIComponent(JSON.stringify(home))}`)}`
 
-    // Houser's rooms count the living room, as Swiss listings do; a UK "2 bed" is 3 rooms.
-    const rooms = home.bedrooms != null && home.kind !== 'room' && home.kind !== 'studio' ? home.bedrooms + 1 : undefined
-    const listing = await homes.addHome({ coordinates: home.coordinates, price: home.price, currency: home.currency, title: home.title, address: home.address,
-      kind: home.kind, rooms, bedrooms: home.bedrooms, areaM2: home.areaM2, furnished: home.furnished, availableFrom: home.availableFrom, image: home.image,
-      sourceUrl, coordinateAccuracy: 'exact' })
+    const listing = await homes.addHome({ ...toListing(home), sourceUrl })
     if (!listing) return `Couldn't save the home from ${link}.`
     return `Added to houser: ${money(listing.price, listing.currency)}/month · ${listing.title}\n${linkTo(`/?home=${encodeURIComponent(listing.id)}`)}`
   }

@@ -21,7 +21,7 @@ test('stored homes keep what the app can use and drop what it can’t trust', ()
   assert.equal(cleanListing(home('e', { currency: undefined }), { ...file, currency: 'EUR' }).currency, 'EUR')
 })
 
-test('every file in data/ is served for the city’s area, and coverage lists their countries', async () => {
+test('every file in data/ is served for the city’s area except homes no longer available, and coverage lists their countries', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'houser-homes-'))
   try {
     const agency = { id: 'agency', name: 'Agency', searchUrl: ([west, south, east, north]) => `https://agency.test/search?bbox=${west},${south},${east},${north}` }
@@ -32,7 +32,7 @@ test('every file in data/ is served for the city’s area, and coverage lists th
 
     await storeHomes(agency, [home('agency:1', { country: 'CH' }), home('agency:2', { country: 'CH', coordinates: [6.1432, 46.2044] })], dir)
     await writeFile(join(dir, 'my-list.json'), JSON.stringify({ source: 'My list', fetchedAt: '2026-09-20T08:00:00Z', country: 'CH',
-      listings: [home('mine:1', { coordinates: [8.55, 47.37] }), home('agency:1'), { id: 'broken' }] }))
+      listings: [home('mine:1', { coordinates: [8.55, 47.37] }), home('mine:2', { status: 'let' }), home('agency:1'), { id: 'broken' }] }))
     await writeFile(join(dir, 'notes.json'), 'not json')
 
     const found = await homes.getListings(zurich)
@@ -43,8 +43,8 @@ test('every file in data/ is served for the city’s area, and coverage lists th
 
     const coverage = await homes.coverage()
     assert.deepEqual(coverage.countries, ['CH'])
-    assert.deepEqual(coverage.sources.map((source) => [source.file, source.count, source.skipped, Boolean(source.error)]),
-      [['agency.json', 2, 0, false], ['my-list.json', 2, 1, false], ['notes.json', 0, 0, true]])
+    assert.deepEqual(coverage.sources.map((source) => [source.file, source.count, source.skipped, source.unavailable, Boolean(source.error)]),
+      [['agency.json', 2, 0, 0, false], ['my-list.json', 3, 1, 1, false], ['notes.json', 0, 0, 0, true]])
     assert.equal((await homes.getListings({ city: '', center: [8.5, 47.4] })).status, 400)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })

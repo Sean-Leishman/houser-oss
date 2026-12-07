@@ -1,6 +1,10 @@
 // Reads a listing page's HTML on the server into the same raw material the bookmarklet's gather()
 // collects in a browser, so server/bookmarklet.mjs parseListing() handles both.
-// Used for links you send to the Telegram bot: one page, fetched because you shared it.
+// Used for links you send to the Telegram bot and listings named in your alert emails: one page per
+// home, fetched because you asked for it.
+import { USER_AGENT } from './cache.mjs'
+
+const MAX_PAGE = 6_000_000
 
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', pound: '£', euro: '€' }
 export const decode = (text) => String(text ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name) =>
@@ -53,4 +57,39 @@ export function gatherFromHtml(html, url) {
     pageModel, jsonLd, nextData, meta, scripts: scripts.filter(([, attributes]) => !/\bsrc\s*=/i.test(attributes)).map(([, , content]) => content).join('\n').slice(0, 3_000_000),
     text: text.slice(0, 20_000),
   }
+}
+
+async function readText(response, maxBytes) {
+  const reader = response.body.getReader()
+  const chunks = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.length
+    if (size > maxBytes) { await reader.cancel(); throw new Error('the page is too large') }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+// One listing page as gatherFromHtml() material. Throws with the HTTP status (error.status) when the
+// site answers with an error, e.g. 404/410 for a listing that has been taken down. Rightmove's 410
+// page still shows the listing, so a 410 error carries the page as error.page.
+export async function fetchListingPage(link, fetchImpl = fetch) {
+  const response = await fetchImpl(link, { headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(20_000) })
+  if (!response.ok) {
+    const page = response.status === 410 && response.body ? gatherFromHtml(await readText(response, MAX_PAGE), response.url || link) : undefined
+    throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, page })
+  }
+  return gatherFromHtml(await readText(response, MAX_PAGE), response.url || link)
+}
+
+// A parsed listing page (parseListing) as the fields of a stored home.
+export function toListing(home) {
+  // Houser's rooms count the living room, as Swiss listings do; a UK "2 bed" is 3 rooms.
+  const rooms = home.bedrooms != null && home.kind !== 'room' && home.kind !== 'studio' ? home.bedrooms + 1 : undefined
+  return { coordinates: home.coordinates, price: home.price, currency: home.currency, title: home.title, address: home.address,
+    kind: home.kind, rooms, bedrooms: home.bedrooms, areaM2: home.areaM2, furnished: home.furnished, availableFrom: home.availableFrom, image: home.image,
+    listedOn: home.listedOn, sourceUrl: home.url, coordinateAccuracy: 'exact' }
 }

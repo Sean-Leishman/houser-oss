@@ -10,7 +10,7 @@ Houser shows the homes in the JSON files in `data/`. It ships no listings and no
 
 **Add a home** has a **Send to houser** button. Drag it to your browser's bookmarks bar. On a listing page, click the bookmark: it reads that page in your browser (Rightmove's page data, schema.org data, which Zoopla and many agent sites publish, then the page text) and opens houser in a new tab with the form filled in, at the listing's own map pin when the page has one. Check it and press **Add home**.
 
-Houser never fetches listing sites itself: the bookmark only reads the page you opened, one home per click. It hands the home over in the new tab's address (`?import=…`), so it works behind a sign-in proxy. Weekly rents are converted to monthly (× 52 / 12). Code and tests: `server/bookmarklet.mjs`.
+The bookmark only reads the page you opened, one home per click. It hands the home over in the new tab's address (`?import=…`), so it works behind a sign-in proxy. Weekly rents are converted to monthly (× 52 / 12). Code and tests: `server/bookmarklet.mjs`.
 
 ## Send a listing over Telegram (phone)
 
@@ -23,6 +23,27 @@ Set it up:
 3. Restart houser. The log says `Telegram bot: listening for listing links`.
 
 Code and tests: `server/telegram.mjs`, `server/listing-page.mjs`.
+
+## Rightmove alert emails
+
+Save a search on Rightmove with email alerts on. Each alert links straight to every home in it (`rightmove.co.uk/properties/<id>`); its other links (Email Agent, Unsubscribe) go through a click tracker and are never opened. Give houser the alert, saved as HTML or text, or just the listing links or ids:
+
+```sh
+npm run homes:alerts -- alert.html
+npm run homes:alerts -- 96143721 96140814
+```
+
+Houser reads each home's page once, as the Telegram bot does, for the map pin, rent and whether it is already let, and adds it to `data/rightmove-alerts.json` with `firstSeenAt` (when the alert arrived; now, from the command line) and `listedOn` (Rightmove's "Added on" date). A home already taken down is added too, marked `gone`: Rightmove's 410 page still shows it. A home already in the file is not read again. Pages are read 3 seconds apart.
+
+## Homes that are let or taken down
+
+```sh
+npm run homes:check
+```
+
+opens the listing link of every home in `data/` once and records the answer as the home's `status`: `let` (let agreed or under offer) or `gone` (taken down: the page answers 404 or 410, or Rightmove unpublished it), and `offMarketAt`, when a check first saw it so. With `firstSeenAt`, that is how long the home stayed on the market, to within the time between checks. Homes with a status stay in their file but are left off the map; one back on the market loses its status on the next check. A site that can't be reached leaves the home as it was. Run it once or twice a day. `GET /api/sources` shows how many homes in each file are unavailable.
+
+Code and tests: `server/rightmove-alerts.mjs`, `server/check-homes.mjs`.
 
 ## Import a file
 
@@ -78,6 +99,7 @@ Home fields:
 | `availableFrom` | no | `YYYY-MM-DD` |
 | `image`, `sourceUrl` | no | https URLs |
 | `coordinateAccuracy` | no | `exact` or `approximate` |
+| `status` | no | `let` or `gone`: left off the map (set by `npm run homes:check`) |
 
 Homes missing a required field are skipped, as are values of the wrong type. `GET /api/sources` shows what each file gave. Files are read again when they change.
 
