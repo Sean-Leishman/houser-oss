@@ -80,6 +80,25 @@ function tintBase(map: MapLibre) {
   for (const [layer, property, value] of paint) if (map.getLayer(layer)) map.setPaintProperty(layer, property, value)
 }
 
+// The base styles' own labels are mid-grey (dark: #656565 places and #504e4e roads on near-black; light: #666 roads, no halo),
+// too faint to read. Recolour every base label: places strongest, roads a step down, water blue, each with a solid halo.
+const BASE_LABELS = {
+  light: { place: '#1b1a17', road: '#3d3a34', water: '#2f4f7a', halo: '#fffdf8' },
+  dark: { place: '#f1ede4', road: '#c9c3b8', water: '#9cbde0', halo: '#0c0c0b' },
+}
+
+function readableLabels(map: MapLibre, theme: Theme) {
+  const c = BASE_LABELS[theme]
+  for (const layer of map.getStyle().layers) {
+    if (layer.type !== 'symbol' || /shield|oneway/.test(layer.id)) continue
+    const color = /water/.test(layer.id) ? c.water : /highway|road/.test(layer.id) ? c.road : c.place
+    map.setPaintProperty(layer.id, 'text-color', color)
+    map.setPaintProperty(layer.id, 'text-halo-color', c.halo)
+    map.setPaintProperty(layer.id, 'text-halo-width', 1.5)
+    map.setPaintProperty(layer.id, 'text-halo-blur', 0)
+  }
+}
+
 const categoryFilter = (places: PlaceCategory[]): FilterSpecification => ['in', ['get', 'category'], ['literal', places]]
 const placeColor = ['match', ['get', 'category'], ...placeCategories.flatMap((category) => [category.id, category.color]), '#888'] as unknown as ExpressionSpecification
 const modeFilter = (modes: TransitMode[]): ExpressionSpecification => ['any', ...modes.map((mode): ExpressionSpecification => ['in', mode, ['get', 'modes']])]
@@ -95,6 +114,7 @@ function coverView(map: MapLibre, [west, south, east, north]: [number, number, n
 function install(map: MapLibre, theme: Theme) {
   const c = COLORS[theme]
   if (theme === 'light') tintBase(map)
+  readableLabels(map, theme)
   const layers = map.getStyle().layers
   // Area layers go under the first label above the buildings, so street names stay on top.
   const buildings = layers.findIndex((layer) => layer.id === 'building')
