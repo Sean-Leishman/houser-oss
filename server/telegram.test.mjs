@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { gatherFromHtml } from './listing-page.mjs'
-import { createTelegramHandler } from './telegram.mjs'
+import { createTelegramHandler, newHomeMessage } from './telegram.mjs'
 
 const rightmove = `<!doctype html><html><head><title>2 bedroom flat to rent in Ballards Lane, London, N3 - Rightmove</title>
 <meta property="og:title" content="2 bedroom flat to rent in Ballards Lane, London, N3">
@@ -72,4 +72,9 @@ test('starts the form from the message text when the page will not open; explain
   const home = JSON.parse(decodeURIComponent(reply.split('?import=')[1]))
   assert.deepEqual([home.source, home.url, home.price, home.kind], ['Zoopla', 'https://www.zoopla.co.uk/to-rent/details/1', 1800, 'apartment'])
   assert.match((await handle({ chat: { id: 42 }, text: 'hello' }))[0], /^Send me a listing link/)
+})
+
+test('a new home from an alert is announced with links to it in houser and on its site', () => {
+  assert.equal(newHomeMessage({ id: 'openrent:3136456', price: 1750, currency: 'GBP', title: '2 Bed Flat, Norwood, SE19', sourceUrl: 'https://www.openrent.co.uk/3136456' }, 'https://houser.test/'),
+    'New home: £1,750/month · 2 Bed Flat, Norwood, SE19\nhttps://houser.test/?home=openrent%3A3136456\nhttps://www.openrent.co.uk/3136456')
 })

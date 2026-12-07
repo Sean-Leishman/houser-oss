@@ -11,6 +11,15 @@ const api = (path: string) => new URL(path, window.location.origin)
 
 export const fetchCoverage = (signal: AbortSignal) => getJson<Coverage>(api('/api/sources'), { signal })
 
+export interface AlertSearch { name: string, url: string }
+export function fetchAlertSearches(city: string, maxPrice: number | null, bedrooms: number, signal: AbortSignal) {
+  const url = api('/api/alert-searches')
+  url.searchParams.set('city', city)
+  if (maxPrice) url.searchParams.set('maxPrice', String(maxPrice))
+  if (bedrooms) url.searchParams.set('bedrooms', String(bedrooms))
+  return getJson<{ searches: AlertSearch[] }>(url, { signal })
+}
+
 export function fetchListings(place: Place, signal: AbortSignal) {
   const url = api('/api/listings')
   url.searchParams.set('city', place.city || place.name)

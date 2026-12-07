@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
+import { createAlertSearches } from './alerts.mjs'
 import { bookmarkletHref } from './bookmarklet.mjs'
 import { createJourneyService } from './journeys.mjs'
 import { createListingService } from './listings.mjs'
@@ -15,6 +16,7 @@ const getTransit = createTransitService()
 const routing = createRoutingService()
 const journeys = createJourneyService()
 const ratings = createRatingService()
+const alertSearches = createAlertSearches()
 
 function sendJson(response, status, body, request) {
   const json = JSON.stringify(body)
@@ -141,6 +143,14 @@ export async function handleApi(request, response) {
       const home = coordinate(params.get('from')), place = coordinate(params.get('to'))
       if (!home || !place) sendJson(response, 400, { error: 'Provide a home and a daily place' })
       else sendJson(response, 200, await journeys.journeys({ home, place }), request)
+      return true
+    }
+
+    if (url.pathname === '/api/alert-searches' && request.method === 'GET') {
+      const city = (params.get('city') || '').trim().slice(0, 80)
+      const number = (name) => { const value = Math.round(Number(params.get(name))); return value > 0 ? value : undefined }
+      if (!city) sendJson(response, 400, { error: 'A city is required' })
+      else sendJson(response, 200, { searches: await alertSearches({ city, maxPrice: number('maxPrice'), bedrooms: number('bedrooms') }) })
       return true
     }
 

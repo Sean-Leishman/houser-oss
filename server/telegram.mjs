@@ -59,6 +59,13 @@ export function createTelegramHandler({ homes, publicUrl, chats, fetchImpl = fet
   }
 }
 
+// The message for a new home from an alert, with links to it in houser and on its site.
+export const newHomeMessage = (home, publicUrl) => [
+  `New home: ${money(home.price, home.currency)}/month · ${home.title}`,
+  `${publicUrl.replace(/\/$/, '')}/?home=${encodeURIComponent(home.id)}`,
+  home.sourceUrl].filter(Boolean).join('\n')
+
+// Returns { notifyHome(home) }: tells every chat in HOUSER_TELEGRAM_CHATS about a new home.
 export function startTelegram({ token, ...options }) {
   const api = (method) => `https://api.telegram.org/bot${token}/${method}`
   const handle = createTelegramHandler(options)
@@ -85,4 +92,5 @@ export function startTelegram({ token, ...options }) {
   }
   loop()
   process.stdout.write('Telegram bot: listening for listing links\n')
+  return { notifyHome: (home) => Promise.all(options.chats.map((chat) => send(chat, newHomeMessage(home, options.publicUrl)))) }
 }

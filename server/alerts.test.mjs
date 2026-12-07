@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { checkHomes } from './check-homes.mjs'
-import { alertHomes, importAlerts } from './alerts.mjs'
+import { alertHomes, createAlertSearches, importAlerts } from './alerts.mjs'
 
 // One home card from a Rightmove alert, as the email has it (tracker tokens shortened).
 const card = (id, price, address) => `
@@ -59,7 +59,10 @@ test('homes from alerts are read from their pages once and stored with their sta
     const file = join(dir, 'rightmove-alerts.json')
     const site = fakeSite({ [url(1)]: page(1), [url(2)]: page(2, { tags: ['LET_AGREED'] }), [url(3)]: page(3, { location: null }), [url(4)]: 503, [url(5)]: removed(5) })
     const seen = (id) => ({ site: 'rightmove', id, seenAt: '2026-12-01T09:00:00Z' })
-    assert.deepEqual(await importAlerts(['1', '2', '3', '4', '5'].map(seen), { dir, fetchImpl: site.fetchImpl, pause: 0 }), { added: 3, known: 0, failed: 2 })
+    const told = []
+    assert.deepEqual(await importAlerts(['1', '2', '3', '4', '5'].map(seen), { dir, fetchImpl: site.fetchImpl, pause: 0, onAdded: (home) => told.push(home.id) }),
+      { added: 3, known: 0, failed: 2 })
+    assert.deepEqual(told, ['rightmove:1'], 'only homes still on the market are announced')
     const stored = JSON.parse(await readFile(file, 'utf8'))
     assert.equal(stored.source, 'Rightmove alerts')
     assert.deepEqual(stored.listings.map((item) => [item.id, item.price, item.rooms, item.sourceUrl, item.status, item.firstSeenAt, item.listedOn]),
@@ -101,4 +104,22 @@ test('the check marks homes let or taken down and when, clears a home back on th
       'off the market since this check; not for a home back on it, nor one whose date nobody saw')
     assert.equal(stored[7].offMarketAt, '2026-09-09', 'the date the page gives, when it gives one')
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('alert searches open each site with the city and filters; Rightmove is left out until its place lookup answers', async () => {
+  let up = false
+  const asked = []
+  const fetchImpl = async (url) => {
+    asked.push(url)
+    if (!up) throw new Error('network down')
+    return new Response(JSON.stringify({ matches: [{ id: '475', type: 'REGION', displayName: 'Edinburgh' }] }))
+  }
+  const searches = createAlertSearches({ fetchImpl })
+  assert.deepEqual((await searches({ city: 'Edinburgh', maxPrice: 1200, bedrooms: 2 })).map((search) => search.name), ['OpenRent'])
+  up = true
+  assert.deepEqual(await searches({ city: 'Edinburgh', maxPrice: 1200, bedrooms: 2 }), [
+    { name: 'Rightmove', url: 'https://www.rightmove.co.uk/property-to-rent/find.html?locationIdentifier=REGION%5E475&maxPrice=1200&minBedrooms=2' },
+    { name: 'OpenRent', url: 'https://www.openrent.co.uk/properties-to-rent/edinburgh?term=Edinburgh&prices_max=1200&bedrooms_min=2' }])
+  await searches({ city: 'Edinburgh' })
+  assert.equal(asked.length, 2, 'the place is looked up once it is found, not every time')
 })

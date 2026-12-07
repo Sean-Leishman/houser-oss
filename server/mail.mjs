@@ -101,13 +101,13 @@ export async function readAlerts({ host, port = 993, user, password, connect = t
   return result
 }
 
-export function startMail({ every = 10 * 60_000, ...options }) {
+export function startMail({ every = 10 * 60_000, onAdded, ...options }) {
   let running = false
   const round = async () => {
     if (running) return
     running = true
     try {
-      const { messages, added } = await readAlerts({ ...options, log: (line) => process.stdout.write(`mail: ${line}\n`) })
+      const { messages, added } = await readAlerts({ ...options, importOptions: { onAdded }, log: (line) => process.stdout.write(`mail: ${line}\n`) })
       if (messages) process.stdout.write(`mail: ${messages} alerts read, ${added} homes added\n`)
     } catch (error) {
       process.stderr.write(`mail: ${error.message}\n`)

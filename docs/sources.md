@@ -28,6 +28,8 @@ Code and tests: `server/telegram.mjs`, `server/listing-page.mjs`.
 
 Save a search on Rightmove or OpenRent with email alerts on. Each alert links straight to every home in it (`rightmove.co.uk/properties/<id>`, `openrent.co.uk/<id>`); its other links (Email Agent, Unsubscribe, manage search) are never opened.
 
+**Make the alerts from houser.** For a UK city, **Alerts** at the foot of the home list opens Rightmove's and OpenRent's searches for the city with your rent and rooms filters (houser's rooms count the living room: 3+ rooms is 2+ bedrooms). Check the search there and press its Create Alert button: houser can't save searches to your accounts itself, since that would need your logins. To find the city, houser asks Rightmove's place search once.
+
 **Automatically, from a mailbox.** Make a mailbox for houser alone, and have your own mail forward the alerts to it (in Gmail: a filter on `from:(property@alert.rightmove.co.uk OR searchalert-donotreply@openrent.co.uk)` with *Forward to*). Then set:
 
 | Variable | |
@@ -36,7 +38,7 @@ Save a search on Rightmove or OpenRent with email alerts on. Each alert links st
 | `HOUSER_IMAP_USER` | the mailbox's address |
 | `HOUSER_IMAP_PASSWORD` | its password; for Gmail, an app password |
 
-Every 10 minutes houser reads the unread alerts there, adds their homes and marks each alert read. An alert whose homes couldn't all be read (the site was down) stays unread and is tried again, for a day. The log says `Mail: reading listing alerts from …`. Use a mailbox of its own: its password sits in houser's settings.
+Every 10 minutes houser reads the unread alerts there, adds their homes and marks each alert read. An alert whose homes couldn't all be read (the site was down) stays unread and is tried again, for a day. The log says `Mail: reading listing alerts from …`. Use a mailbox of its own: its password sits in houser's settings. With the Telegram bot on too (above), each new home that is still on the market is also sent to the bot's chats, with links to it in houser and on its site.
 
 **By hand.** Save an alert as a file (HTML, text or the whole `.eml`), or copy the listing links:
 

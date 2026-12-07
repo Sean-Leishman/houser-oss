@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, Crosshair, Info, MapPin, Pencil, Plus, RefreshCw, X } from 'lucide-react'
+import { ArrowUpRight, Bell, Crosshair, Info, MapPin, Pencil, Plus, RefreshCw, X } from 'lucide-react'
 import AddHome from './AddHome'
 import { accessForListings, chainColor, dailyKinds, indexTransit, nearLine, shownPlaces, type PlaceChoices } from './access'
-import { fetchChains, fetchCoverage, fetchJourneys, fetchLines, fetchListings, fetchParks, fetchPois, fetchReach, fetchRoute, fetchTrips, placeAt, removeHome } from './api'
+import { fetchAlertSearches, fetchChains, fetchCoverage, fetchJourneys, fetchLines, fetchListings, fetchParks, fetchPois, fetchReach, fetchRoute, fetchTrips, placeAt, removeHome, type AlertSearch } from './api'
 import { distanceKm, estimateMinutes, inBounds, loadedArea, walkingMinutes } from './geo'
 import { altModes, kindLabels, modeLabels, modeVerbs, money, timeAgo } from './format'
 import { REACH_OPTIONS, placeCategories, transitModes, type PlaceCategory, type ReachMinutes } from './layers'
@@ -142,6 +142,16 @@ export default function App() {
     fetchCoverage(controller.signal).then((data) => setCoverage(data.countries)).catch(() => {})
     return () => controller.abort()
   }, [])
+
+  // Rightmove and OpenRent searches matching the filters, to save as alerts there (UK only).
+  const [alertSearches, setAlertSearches] = useState<AlertSearch[]>([])
+  useEffect(() => {
+    if (city.countryCode !== 'GB') { setAlertSearches([]); return }
+    const controller = new AbortController()
+    // Houser's rooms count the living room: 3+ rooms is 2+ bedrooms.
+    fetchAlertSearches(city.city ?? city.name, budget, minRooms ? minRooms - 1 : 0, controller.signal).then((data) => setAlertSearches(data.searches)).catch(() => {})
+    return () => controller.abort()
+  }, [city, budget, minRooms])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -496,6 +506,12 @@ export default function App() {
         <span className="sources">
           {housing.state === 'loading' ? `Looking for homes around ${city.name}…` : <>{sourceSummary.length ? sourceSummary : 'No housing sources'}{housing.updatedAt ? <span className="muted"> · stored {timeAgo(housing.updatedAt)}</span> : null}</>}
         </span>
+        {alertSearches.length > 0 && <Popover label={<><Bell size={15} aria-hidden /> Alerts</>}>
+          <div className="about">
+            <p>Get new homes for this search by email: open it on the site, check it, and press Create Alert. Forward the alert emails to houser’s mailbox and the homes arrive here.</p>
+            <div className="chip-row">{alertSearches.map((search) => <a key={search.name} className="button" href={search.url} target="_blank" rel="noreferrer">{search.name} <ArrowUpRight size={15} aria-hidden /></a>)}</div>
+          </div>
+        </Popover>}
         <Popover label={<><Info size={15} aria-hidden /><span className="visually-hidden">About the data</span></>}>
           <div className="about">
             <p>Homes are a stored copy of the source listed here, taken at the time shown, so some may be gone. Prices, availability and exact location are the advertiser’s to confirm.</p>

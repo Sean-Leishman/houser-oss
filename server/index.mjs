@@ -27,10 +27,12 @@ createServer(async (request, response) => {
   process.stdout.write(`Houser server: http://localhost:${process.env.PORT || 4173}\n`)
 })
 
-if (process.env.HOUSER_TELEGRAM_TOKEN) startTelegram({ token: process.env.HOUSER_TELEGRAM_TOKEN, homes,
+const telegram = process.env.HOUSER_TELEGRAM_TOKEN && startTelegram({ token: process.env.HOUSER_TELEGRAM_TOKEN, homes,
   chats: (process.env.HOUSER_TELEGRAM_CHATS || '').split(',').map((id) => id.trim()).filter(Boolean),
   publicUrl: process.env.HOUSER_URL || `http://localhost:${process.env.PORT || 4173}` })
 
 if (process.env.HOUSER_IMAP_HOST && process.env.HOUSER_IMAP_USER && process.env.HOUSER_IMAP_PASSWORD) {
-  startMail({ host: process.env.HOUSER_IMAP_HOST, user: process.env.HOUSER_IMAP_USER, password: process.env.HOUSER_IMAP_PASSWORD })
+  // New homes from the alerts are also sent to the Telegram bot's chats, when the bot is on.
+  startMail({ host: process.env.HOUSER_IMAP_HOST, user: process.env.HOUSER_IMAP_USER, password: process.env.HOUSER_IMAP_PASSWORD,
+    onAdded: telegram ? telegram.notifyHome : undefined })
 }
