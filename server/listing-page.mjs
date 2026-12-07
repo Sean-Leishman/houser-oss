@@ -48,6 +48,7 @@ export function gatherFromHtml(html, url) {
     const key = attribute(tag, 'property') ?? attribute(tag, 'name')
     if (key && !(key in meta)) meta[key] = attribute(tag, 'content')
   }
+  const pin = /<[^<>]*\sdata-lat\s*=\s*["']?(-?[\d.]+)[^<>]*\sdata-lng\s*=\s*["']?(-?[\d.]+)/i.exec(html)
   const canonical = [...html.matchAll(/<link\b[^>]*>/gi)].map(([tag]) => tag).find((tag) => /rel\s*=\s*["']?canonical/i.test(tag))
   const body = /<main\b[\s\S]*?<\/main>/i.exec(html)?.[0] ?? /<body\b[\s\S]*<\/body>/i.exec(html)?.[0] ?? html
   const text = decode(body.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
@@ -55,7 +56,7 @@ export function gatherFromHtml(html, url) {
     url: (canonical && attribute(canonical, 'href')) || url, host: new URL(url).hostname,
     title: decode(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '').trim(),
     pageModel, jsonLd, nextData, meta, scripts: scripts.filter(([, attributes]) => !/\bsrc\s*=/i.test(attributes)).map(([, , content]) => content).join('\n').slice(0, 3_000_000),
-    text: text.slice(0, 20_000),
+    text: text.slice(0, 20_000), mapPin: pin ? [pin[1], pin[2]] : null,
   }
 }
 

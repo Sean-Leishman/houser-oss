@@ -28,11 +28,15 @@ test('reads Rightmove\'s flattened __PAGE_MODEL', () => {
   assert.deepEqual([home.price, home.bedrooms, home.kind, home.availableFrom], [1950, 2, 'apartment', '2026-11-29'])
 })
 
-test('reads whether a Rightmove listing is let or taken down', () => {
+test('reads whether a listing is let or taken down, and since when if the page says', () => {
   const status = (propertyData) => parseListing({ ...base, pageModel: { propertyData: { prices: { primaryPrice: '£900 pcm' }, ...propertyData } } }, '2026-11-29').status
   assert.equal(status({ status: { published: true, archived: false }, tags: [] }), undefined)
   assert.equal(status({ status: { published: true, archived: false }, tags: ['LET_AGREED'] }), 'let')
   assert.equal(status({ status: { published: false, archived: true }, tags: [] }), 'gone')
+  // OpenRent: the pin is on the map element; a let home keeps its page with a dated banner.
+  const openrent = parseListing({ ...base, host: 'www.openrent.co.uk', title: 'London - 2 Bed Flat, Norwood, SE19 - To Rent Now for £1,750.00 p/m', mapPin: ['51.42186', '-0.0871804'],
+    text: 'Let Agreed - This property is no longer available for rent This property has now been taken off the market (as of Wednesday, 9 September 2026).' }, '2026-11-29')
+  assert.deepEqual([openrent.coordinates, openrent.price, openrent.status, openrent.offMarketOn], [[-0.0871804, 51.42186], 1750, 'let', '2026-09-09'])
 })
 
 test('turns a weekly rent into a monthly one and reads "Now" as today', () => {

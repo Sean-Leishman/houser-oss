@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { checkHomes } from './check-homes.mjs'
-import { importAlerts, propertyIds } from './rightmove-alerts.mjs'
+import { alertHomes, importAlerts } from './alerts.mjs'
 
 // One home card from a Rightmove alert, as the email has it (tracker tokens shortened).
 const card = (id, price, address) => `
@@ -19,6 +19,15 @@ const card = (id, price, address) => `
 const alert = `<a href="https://clicks.rightmove.co.uk/f/a/logo~~/AAAHahA~/token">Rightmove</a>
   ${card('96143721', '£1,200 pcm', 'Kingsknowe Court, Edinburgh, EH14 2JT')}${card('96140814', '£993 pcm', 'Flat 8, 4 Nova Scotia Place, Edinburgh')}
   <a href="https://clicks.rightmove.co.uk/f/a/unsubscribe~~/AAAHahA~/token">Unsubscribe from this alert</a>`
+// An OpenRent alert, as its text part has it.
+const openrentAlert = `View All New Properties ( https://www.openrent.co.uk/properties-to-rent/london?term=London&area=13&prices_max=1800&bedrooms_min=2 )
+Property ( https://www.openrent.co.uk/3136456 )2 Bed Flat, Norwood, SE19 - £1,750 ( https://www.openrent.co.uk/3136456 )View Property → ( https://www.openrent.co.uk/3136456 )
+Update Saved Search ( https://www.openrent.co.uk/savedsearch/manage )`
+
+// An OpenRent page let agreed on a given day.
+const openrentLet = `<html><head><title>London - 2 Bed Flat, Norwood, SE19 - To Rent Now for £1,750.00 p/m</title></head><body><main>
+  <h3>Let Agreed - This property is no longer available for rent</h3><p>This property has now been taken off the market (as of Wednesday, 9 September 2026).</p>
+  <div id="map" data-lat="51.42186" data-lng="-0.0871804"></div></main></body></html>`
 
 // A Rightmove listing page: the page model the site embeds, as gatherFromHtml reads it.
 const page = (id, extra = {}) => `<html><head><title>2 bedroom flat for rent in Somewhere, Edinburgh</title></head><body><script>window.PAGE_MODEL = ${JSON.stringify({ propertyData: {
@@ -41,7 +50,7 @@ function fakeSite(pages) {
 const url = (id) => `https://www.rightmove.co.uk/properties/${id}`
 
 test('an alert gives its homes, and none of its other links', () => {
-  assert.deepEqual(propertyIds(alert), ['96143721', '96140814'])
+  assert.deepEqual(alertHomes(alert + openrentAlert), [{ site: 'rightmove', id: '96143721' }, { site: 'rightmove', id: '96140814' }, { site: 'openrent', id: '3136456' }])
 })
 
 test('homes from alerts are read from their pages once and stored with their status and dates, taken-down ones too', async () => {
@@ -49,8 +58,8 @@ test('homes from alerts are read from their pages once and stored with their sta
   try {
     const file = join(dir, 'rightmove-alerts.json')
     const site = fakeSite({ [url(1)]: page(1), [url(2)]: page(2, { tags: ['LET_AGREED'] }), [url(3)]: page(3, { location: null }), [url(4)]: 503, [url(5)]: removed(5) })
-    const seen = (id) => ({ id, seenAt: '2026-12-01T09:00:00Z' })
-    assert.deepEqual(await importAlerts(['1', '2', '3', '4', '5'].map(seen), { file, fetchImpl: site.fetchImpl, pause: 0 }), { added: 3, known: 0, failed: 2 })
+    const seen = (id) => ({ site: 'rightmove', id, seenAt: '2026-12-01T09:00:00Z' })
+    assert.deepEqual(await importAlerts(['1', '2', '3', '4', '5'].map(seen), { dir, fetchImpl: site.fetchImpl, pause: 0 }), { added: 3, known: 0, failed: 2 })
     const stored = JSON.parse(await readFile(file, 'utf8'))
     assert.equal(stored.source, 'Rightmove alerts')
     assert.deepEqual(stored.listings.map((item) => [item.id, item.price, item.rooms, item.sourceUrl, item.status, item.firstSeenAt, item.listedOn]),
@@ -59,7 +68,7 @@ test('homes from alerts are read from their pages once and stored with their sta
 
     // The next alert repeats a home: its page isn't read again.
     site.asked.length = 0
-    assert.deepEqual(await importAlerts(['1', '4'].map(seen), { file, fetchImpl: site.fetchImpl, pause: 0 }), { added: 0, known: 1, failed: 1 })
+    assert.deepEqual(await importAlerts(['1', '4'].map(seen), { dir, fetchImpl: site.fetchImpl, pause: 0 }), { added: 0, known: 1, failed: 1 })
     assert.deepEqual(site.asked, [url(4)])
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
@@ -69,8 +78,10 @@ test('the check marks homes let or taken down and when, clears a home back on th
   try {
     const file = join(dir, 'my-homes.json')
     const home = (id, extra) => ({ id, coordinates: [-3.19, 55.95], price: 993, currency: 'GBP', sourceUrl: url(id), ...extra })
-    await writeFile(file, JSON.stringify({ source: 'My homes', listings: [home(1), home(2), home(3), home(4, { status: 'let' }), home(5), home(6, { status: 'gone' }), { id: 'mine:7', price: 1 }] }))
-    const pages = { [url(1)]: page(1), [url(2)]: page(2, { tags: ['LET_AGREED'] }), [url(3)]: 410, [url(4)]: page(4), [url(5)]: new Error('network down') }
+    await writeFile(file, JSON.stringify({ source: 'My homes', listings: [home(1), home(2), home(3), home(4, { status: 'let' }), home(5), home(6, { status: 'gone' }), { id: 'mine:7', price: 1 },
+      home(9, { sourceUrl: 'https://www.openrent.co.uk/3136456' })] }))
+    const openrent = 'https://www.openrent.co.uk/3136456'
+    const pages = { [url(1)]: page(1), [url(2)]: page(2, { tags: ['LET_AGREED'] }), [url(3)]: 410, [url(4)]: page(4), [url(5)]: new Error('network down'), [openrent]: openrentLet }
     const site = fakeSite(pages)
     // A home added in the browser while the check is running.
     const fetchImpl = async (address) => {
@@ -80,13 +91,14 @@ test('the check marks homes let or taken down and when, clears a home back on th
       }
       return site.fetchImpl(address)
     }
-    assert.deepEqual(await checkHomes({ dir, fetchImpl, pause: 0 }), { checked: 4, let: 1, gone: 1, unknown: 1 })
+    assert.deepEqual(await checkHomes({ dir, fetchImpl, pause: 0 }), { checked: 5, let: 2, gone: 1, unknown: 1 })
     assert.ok(!site.asked.includes(url(6)), 'a home taken down is not asked about again')
     const stored = JSON.parse(await readFile(file, 'utf8')).listings
     assert.deepEqual(stored.map((item) => [item.id, item.status]),
-      [[1, undefined], [2, 'let'], [3, 'gone'], [4, undefined], [5, undefined], [6, 'gone'], ['mine:7', undefined], [8, undefined]])
+      [[1, undefined], [2, 'let'], [3, 'gone'], [4, undefined], [5, undefined], [6, 'gone'], ['mine:7', undefined], [9, 'let'], [8, undefined]])
     assert.ok(stored[0].checkedAt && !stored[4].checkedAt)
-    assert.deepEqual(stored.map((item) => Boolean(item.offMarketAt)), [false, true, true, false, false, false, false, false],
+    assert.deepEqual(stored.map((item) => Boolean(item.offMarketAt)), [false, true, true, false, false, false, false, true, false],
       'off the market since this check; not for a home back on it, nor one whose date nobody saw')
+    assert.equal(stored[7].offMarketAt, '2026-09-09', 'the date the page gives, when it gives one')
   } finally { await rm(dir, { recursive: true, force: true }) }
 })

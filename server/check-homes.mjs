@@ -27,15 +27,16 @@ export async function writeHomes(file, data) {
   await rename(temporary, file)
 }
 
-// The status a listing page gives, null while it's on the market, or undefined when the site
-// couldn't be asked (network error, 429, 5xx): then the home keeps what it had.
+// What a listing page says: { status } with status null while it's on the market, plus { since } when
+// the page dates it (OpenRent does); undefined when the site couldn't be asked (network error, 429,
+// 5xx): then the home keeps what it had.
 export async function listingStatus(url, { fetchImpl = fetch, today = new Date().toISOString().slice(0, 10) } = {}) {
   let page
-  try { page = await fetchListingPage(url, fetchImpl) } catch (error) { return error.status === 404 || error.status === 410 ? 'gone' : undefined }
+  try { page = await fetchListingPage(url, fetchImpl) } catch (error) { return error.status === 404 || error.status === 410 ? { status: 'gone' } : undefined }
   // A taken-down Rightmove listing can redirect to a search page instead of answering 404.
-  if (/rightmove\.co\.uk$/.test(new URL(url).hostname) && !/\/properties\/\d+/.test(page.url)) return 'gone'
+  if (/rightmove\.co\.uk$/.test(new URL(url).hostname) && !/\/properties\/\d+/.test(page.url)) return { status: 'gone' }
   const home = parseListing(page, today)
-  return home ? home.status ?? null : undefined
+  return home ? { status: home.status ?? null, since: home.offMarketOn } : undefined
 }
 
 export async function checkHomes({ dir = dataDir, fetchImpl = fetch, pause = 3000, log = () => {} } = {}) {
@@ -48,8 +49,9 @@ export async function checkHomes({ dir = dataDir, fetchImpl = fetch, pause = 300
     for (const item of items) {
       if (!item?.id || !item.sourceUrl || item.status === 'gone') continue
       if (result.checked + result.unknown) await new Promise((resolve) => setTimeout(resolve, pause))
-      const status = await listingStatus(item.sourceUrl, { fetchImpl })
-      if (status === undefined) { result.unknown++; log(`${item.sourceUrl}: couldn't check`); continue }
+      const answer = await listingStatus(item.sourceUrl, { fetchImpl })
+      const status = answer?.status
+      if (!answer) { result.unknown++; log(`${item.sourceUrl}: couldn't check`); continue }
       result.checked++
       if (status) result[status]++
       if ((item.status ?? null) !== status) log(`${item.sourceUrl}: ${status ?? 'back on the market'}`)
@@ -57,7 +59,7 @@ export async function checkHomes({ dir = dataDir, fetchImpl = fetch, pause = 300
       const data = await readHomes(file)
       const stored = data.listings.find((entry) => entry?.id === item.id)
       if (!stored) continue
-      if (status && !stored.status) stored.offMarketAt = new Date().toISOString()
+      if (status && !stored.status) stored.offMarketAt = answer.since ?? new Date().toISOString()
       if (status) stored.status = status
       else { delete stored.status; delete stored.offMarketAt }
       stored.checkedAt = new Date().toISOString()

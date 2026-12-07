@@ -24,16 +24,28 @@ Set it up:
 
 Code and tests: `server/telegram.mjs`, `server/listing-page.mjs`.
 
-## Rightmove alert emails
+## Rightmove and OpenRent alert emails
 
-Save a search on Rightmove with email alerts on. Each alert links straight to every home in it (`rightmove.co.uk/properties/<id>`); its other links (Email Agent, Unsubscribe) go through a click tracker and are never opened. Give houser the alert, saved as HTML or text, or just the listing links or ids:
+Save a search on Rightmove or OpenRent with email alerts on. Each alert links straight to every home in it (`rightmove.co.uk/properties/<id>`, `openrent.co.uk/<id>`); its other links (Email Agent, Unsubscribe, manage search) are never opened.
+
+**Automatically, from a mailbox.** Make a mailbox for houser alone, and have your own mail forward the alerts to it (in Gmail: a filter on `from:(property@alert.rightmove.co.uk OR searchalert-donotreply@openrent.co.uk)` with *Forward to*). Then set:
+
+| Variable | |
+| --- | --- |
+| `HOUSER_IMAP_HOST` | e.g. `imap.gmail.com` |
+| `HOUSER_IMAP_USER` | the mailbox's address |
+| `HOUSER_IMAP_PASSWORD` | its password; for Gmail, an app password |
+
+Every 10 minutes houser reads the unread alerts there, adds their homes and marks each alert read. An alert whose homes couldn't all be read (the site was down) stays unread and is tried again, for a day. The log says `Mail: reading listing alerts from …`. Use a mailbox of its own: its password sits in houser's settings.
+
+**By hand.** Save an alert as a file (HTML, text or the whole `.eml`), or copy the listing links:
 
 ```sh
 npm run homes:alerts -- alert.html
-npm run homes:alerts -- 96143721 96140814
+npm run homes:alerts -- https://www.openrent.co.uk/3136456
 ```
 
-Houser reads each home's page once, as the Telegram bot does, for the map pin, rent and whether it is already let, and adds it to `data/rightmove-alerts.json` with `firstSeenAt` (when the alert arrived; now, from the command line) and `listedOn` (Rightmove's "Added on" date). A home already taken down is added too, marked `gone`: Rightmove's 410 page still shows it. A home already in the file is not read again. Pages are read 3 seconds apart.
+Either way houser reads each home's page once, as the Telegram bot does, for the map pin, rent and whether it is already let, and adds it to `data/rightmove-alerts.json` or `data/openrent-alerts.json` with `firstSeenAt` (when the alert arrived) and, from Rightmove, `listedOn` ("Added on"). A home already let or taken down is added too, with its status: both sites keep the page up with the listing on it. A home already in the file is not read again. Pages are read 3 seconds apart.
 
 ## Homes that are let or taken down
 
@@ -41,9 +53,9 @@ Houser reads each home's page once, as the Telegram bot does, for the map pin, r
 npm run homes:check
 ```
 
-opens the listing link of every home in `data/` once and records the answer as the home's `status`: `let` (let agreed or under offer) or `gone` (taken down: the page answers 404 or 410, or Rightmove unpublished it), and `offMarketAt`, when a check first saw it so. With `firstSeenAt`, that is how long the home stayed on the market, to within the time between checks. Homes with a status stay in their file but are left off the map; one back on the market loses its status on the next check. A site that can't be reached leaves the home as it was. Run it once or twice a day. `GET /api/sources` shows how many homes in each file are unavailable.
+opens the listing link of every home in `data/` once and records the answer as the home's `status`: `let` (let agreed or under offer) or `gone` (taken down: the page answers 404 or 410, or Rightmove unpublished it), and `offMarketAt`: the date the page gives (OpenRent: "taken off the market (as of …)"), else when a check first saw it so. With `firstSeenAt`, that is how long the home stayed on the market, to within the time between checks. Homes with a status stay in their file but are left off the map; one back on the market loses its status on the next check. A site that can't be reached leaves the home as it was. Run it once or twice a day. `GET /api/sources` shows how many homes in each file are unavailable.
 
-Code and tests: `server/rightmove-alerts.mjs`, `server/check-homes.mjs`.
+Code and tests: `server/alerts.mjs`, `server/mail.mjs`, `server/check-homes.mjs`.
 
 ## Import a file
 

@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { handleApi, homes } from './api.mjs'
+import { startMail } from './mail.mjs'
 import { startTelegram } from './telegram.mjs'
 
 const root = resolve(process.cwd(), 'dist')
@@ -29,3 +30,7 @@ createServer(async (request, response) => {
 if (process.env.HOUSER_TELEGRAM_TOKEN) startTelegram({ token: process.env.HOUSER_TELEGRAM_TOKEN, homes,
   chats: (process.env.HOUSER_TELEGRAM_CHATS || '').split(',').map((id) => id.trim()).filter(Boolean),
   publicUrl: process.env.HOUSER_URL || `http://localhost:${process.env.PORT || 4173}` })
+
+if (process.env.HOUSER_IMAP_HOST && process.env.HOUSER_IMAP_USER && process.env.HOUSER_IMAP_PASSWORD) {
+  startMail({ host: process.env.HOUSER_IMAP_HOST, user: process.env.HOUSER_IMAP_USER, password: process.env.HOUSER_IMAP_PASSWORD })
+}

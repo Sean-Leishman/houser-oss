@@ -26,9 +26,12 @@ export function gather() {
   try { pageModel = JSON.parse(JSON.stringify(window.__PAGE_MODEL ?? window.PAGE_MODEL ?? null)) } catch {}
   const scripts = [...document.querySelectorAll('script:not([src])')].map((script) => script.textContent).join('\n').slice(0, 3_000_000)
   const main = document.querySelector('main') || document.body
+  // OpenRent puts the map pin on its map element.
+  const pin = document.querySelector('[data-lat][data-lng]')
   return {
     url: document.querySelector('link[rel="canonical"]')?.href || location.href, host: location.hostname, title: document.title,
     pageModel, jsonLd, nextData, meta, scripts, text: (main?.innerText || '').slice(0, 20_000),
+    mapPin: pin ? [pin.getAttribute('data-lat'), pin.getAttribute('data-lng')] : null,
   }
 }
 
@@ -82,6 +85,7 @@ export function parseListing(raw, today) {
     ?? ld.map((item) => geoOf(item.geo) ?? geoOf(item.address?.geo) ?? geoOf(item.containedInPlace?.geo)).find(Boolean)
     ?? geoOf(find(raw.nextData, geoOf))
     ?? point(meta['place:location:latitude'], meta['place:location:longitude']) ?? point(meta['og:latitude'], meta['og:longitude'])
+    ?? (raw.mapPin ? point(raw.mapPin[0], raw.mapPin[1]) : null)
     ?? null
   if (!coordinates) {
     const match = /\\?"(?:latitude|lat)\\?"\s*:\s*\\?"?(-?\d{1,2}\.\d+)[\s\S]{0,300}?\\?"(?:longitude|lng|lon)\\?"\s*:\s*\\?"?(-?\d{1,3}\.\d+)/.exec(raw.scripts || '')
@@ -91,7 +95,7 @@ export function parseListing(raw, today) {
   // Rent per month. Text without a period ("£450,000") is a sale price or noise, so it needs one.
   const symbols = { '£': 'GBP', '€': 'EUR', '$': 'USD', CHF: 'CHF', 'Fr.': 'CHF', GBP: 'GBP', EUR: 'EUR', USD: 'USD' }
   const moneyIn = (text, needPeriod) => {
-    const pattern = /(£|€|\$|CHF|Fr\.|GBP|EUR|USD)\s?(\d[\d,.']*)\s*(pcm|per calendar month|per month|a month|\/\s?month|\/\s?mo\b|pw|p\/w|pppw|per week|a week|\/\s?week|\/\s?wk)?/gi
+    const pattern = /(£|€|\$|CHF|Fr\.|GBP|EUR|USD)\s?(\d[\d,.']*)\s*(pcm|p\/m|per calendar month|per month|a month|\/\s?month|\/\s?mo\b|pw|p\/w|pppw|per week|a week|\/\s?week|\/\s?wk)?/gi
     const match = [...String(text || '').matchAll(pattern)].find((found) => !needPeriod || found[3])
     if (!match) return null
     const amount = num(match[2].replace(/'/g, ''))
@@ -158,13 +162,18 @@ export function parseListing(raw, today) {
   const listedOn = added ? `${added[3]}-${added[2]}-${added[1]}` : undefined
 
   // Rightmove keeps a taken listing's page up: "let agreed" is a tag, a withdrawn one is unpublished or archived.
+  // OpenRent keeps it up with a banner that says since when.
   const tags = (property?.tags ?? []).map((tag) => String(tag).toUpperCase())
   const status = property?.status && (property.status.archived || property.status.published === false) ? 'gone'
-    : tags.some((tag) => /LET_AGREED|UNDER_OFFER|SOLD_STC/.test(tag)) ? 'let' : undefined
+    : tags.some((tag) => /LET_AGREED|UNDER_OFFER|SOLD_STC/.test(tag)) || /Let Agreed - This property is no longer available/i.test(raw.text || '') ? 'let' : undefined
+  const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+  const off = /taken off the market \(as of \w+, (\d{1,2}) (\w+) (\d{4})\)/i.exec(raw.text || '')
+  const offMarketOn = off && months.includes(off[2].toLowerCase())
+    ? `${off[3]}-${String(months.indexOf(off[2].toLowerCase()) + 1).padStart(2, '0')}-${off[1].padStart(2, '0')}` : undefined
 
   if (!rent && !coordinates && !address) return null
   const home = { source, url, title, address: address ?? undefined, coordinates: coordinates ?? undefined, price: rent?.price, currency: rent?.currency,
-    kind, bedrooms: bedrooms ?? undefined, areaM2: areaM2 ? Math.round(areaM2) : undefined, furnished, availableFrom, listedOn, image, status }
+    kind, bedrooms: bedrooms ?? undefined, areaM2: areaM2 ? Math.round(areaM2) : undefined, furnished, availableFrom, listedOn, image, status, offMarketOn }
   return Object.fromEntries(Object.entries(home).filter(([, value]) => value !== undefined && value !== null && value !== ''))
 }
 

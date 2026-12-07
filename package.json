@@ -14,7 +14,7 @@
     "start": "node server/index.mjs",
     "test": "node --test \"server/**/*.test.mjs\"",
     "homes:fetch": "node server/fetch-homes.mjs",
-    "homes:alerts": "node server/rightmove-alerts.mjs",
+    "homes:alerts": "node server/alerts.mjs",
     "homes:check": "node server/check-homes.mjs"
   },
   "dependencies": {
