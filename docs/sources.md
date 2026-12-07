@@ -12,6 +12,18 @@ Houser shows the homes in the JSON files in `data/`. It ships no listings and no
 
 Houser never fetches listing sites itself: the bookmark only reads the page you opened, one home per click. It hands the home over in the new tab's address (`?import=…`), so it works behind a sign-in proxy. Weekly rents are converted to monthly (× 52 / 12). Code and tests: `server/bookmarklet.mjs`.
 
+## Send a listing over Telegram (phone)
+
+On a phone, share a listing link to a Telegram bot: in the Rightmove app, **Share → Telegram → your houser bot**. The bot opens that one page, reads it the same way the bookmark does and adds the home, then replies with a link to it. If the page is missing the rent or the map position, or the site refuses houser (Zoopla does), it replies with a link to Add a home filled in from what it has, including the shared message's text. A link already added is not added twice.
+
+Set it up:
+
+1. In Telegram, message **@BotFather**, send `/newbot` and copy the token. Use a bot of its own: Telegram lets only one program read each bot.
+2. Set `HOUSER_TELEGRAM_TOKEN` to the token, `HOUSER_TELEGRAM_CHATS` to your Telegram user id (comma separated for more), and `HOUSER_URL` to the address you open houser at, for the links in replies. Message the bot first if you don't know your id: it answers unknown chats with their id and does nothing else.
+3. Restart houser. The log says `Telegram bot: listening for listing links`.
+
+Code and tests: `server/telegram.mjs`, `server/listing-page.mjs`.
+
 ## Import a file
 
 ```json

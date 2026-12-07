@@ -20,7 +20,7 @@ const mapModule = import('./MapView')
 const MapView = lazy(() => mapModule)
 const noLines: LineSet = { features: [], stops: [] }
 
-const ZURICH: Place = { id: 'default-zurich', name: 'Zürich', detail: 'Zurich, Switzerland', coordinates: [8.5417, 47.3769], city: 'Zürich', countryCode: 'CH' }
+const LONDON: Place = { id: 'default-london', name: 'London', detail: 'Greater London, United Kingdom', coordinates: [-0.1276, 51.5072], city: 'London', countryCode: 'GB' }
 const travelModes: TravelMode[] = ['walk', 'bike', 'quiet', 'transit', 'car']
 const listingKinds: ListingKind[] = ['room', 'studio', 'apartment', 'house']
 type Sort = 'trip' | 'rent' | 'size' | 'rail' | 'food'
@@ -73,7 +73,7 @@ function useMedia(query: string) {
 }
 
 export default function App() {
-  const [city, setCity] = useStoredState<Place>('houser.city', ZURICH, isPlace)
+  const [city, setCity] = useStoredState<Place>('houser.city', LONDON, isPlace)
   const [anchors, setAnchors] = useStoredState<Place[]>('houser.anchors', legacyPlaces, (value) => Array.isArray(value) && value.length <= MAX_PLACES
     && value.every((place) => isPlace(place) && distanceKm((place as Place).coordinates, city.coordinates) <= 60))
   const [mode, setMode] = useStoredState<TravelMode>('houser.mode', 'bike', oneOf(travelModes))
@@ -102,7 +102,8 @@ export default function App() {
   const [routes, setRoutes] = useState<Record<string, Route>>({})
   const [altRoute, setAltRoute] = useState<Route | null>(null)
   const [journeys, setJourneys] = useState<Record<string, JourneySlot[]>>({})
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // ?home=<id> opens that home, e.g. from a Telegram bot reply.
+  const [selectedId, setSelectedId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('home'))
   const [hoverId, setHoverId] = useState<string | null>(null)
   const [lineFilter, setLineFilter] = useState<number | null>(null)
   const [tab, setTab] = useState<'homes' | 'saved'>('homes')
@@ -113,7 +114,7 @@ export default function App() {
   const [imported, setImported] = useState<ImportedHome | null>(importedHome)
   const [adding, setAdding] = useState(Boolean(importedHome))
   // Drop ?import= so a reload doesn't fill the form again.
-  useEffect(() => { if (importedHome) window.history.replaceState(null, '', window.location.pathname) }, [])
+  useEffect(() => { if (window.location.search) window.history.replaceState(null, '', window.location.pathname) }, [])
   const [sheet, setSheet] = useState<Sheet>('half')
   const { saved, toggle: toggleSaved, update: updateSaved, adoptLegacy } = useSavedHomes()
   const isMobile = useMedia('(max-width: 760px)')

@@ -1,7 +1,8 @@
 import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
-import { handleApi } from './api.mjs'
+import { handleApi, homes } from './api.mjs'
+import { startTelegram } from './telegram.mjs'
 
 const root = resolve(process.cwd(), 'dist')
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
@@ -24,3 +25,7 @@ createServer(async (request, response) => {
 }).listen(Number(process.env.PORT || 4173), () => {
   process.stdout.write(`Houser server: http://localhost:${process.env.PORT || 4173}\n`)
 })
+
+if (process.env.HOUSER_TELEGRAM_TOKEN) startTelegram({ token: process.env.HOUSER_TELEGRAM_TOKEN, homes,
+  chats: (process.env.HOUSER_TELEGRAM_CHATS || '').split(',').map((id) => id.trim()).filter(Boolean),
+  publicUrl: process.env.HOUSER_URL || `http://localhost:${process.env.PORT || 4173}` })

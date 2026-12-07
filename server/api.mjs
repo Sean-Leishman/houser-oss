@@ -10,7 +10,7 @@ import { createTransitService, transitParts } from './transit.mjs'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 
-const homes = createListingService()
+export const homes = createListingService()
 const getTransit = createTransitService()
 const routing = createRoutingService()
 const journeys = createJourneyService()

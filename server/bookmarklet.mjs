@@ -23,7 +23,7 @@ export function gather() {
   let nextData = null
   try { nextData = JSON.parse(document.getElementById('__NEXT_DATA__')?.textContent || 'null') } catch {}
   let pageModel = null
-  try { pageModel = JSON.parse(JSON.stringify(window.PAGE_MODEL ?? null)) } catch {}
+  try { pageModel = JSON.parse(JSON.stringify(window.__PAGE_MODEL ?? window.PAGE_MODEL ?? null)) } catch {}
   const scripts = [...document.querySelectorAll('script:not([src])')].map((script) => script.textContent).join('\n').slice(0, 3_000_000)
   const main = document.querySelector('main') || document.body
   return {
@@ -54,8 +54,25 @@ export function parseListing(raw, today) {
   }
   const geoOf = (value) => value && typeof value === 'object' ? point(value.latitude, value.longitude) ?? point(value.lat, value.lng ?? value.lon) : null
 
+  // Rightmove's window.__PAGE_MODEL is {data: "<json array>"}: entry 0 is the model, and every
+  // value inside an object or array is the index of another entry (negative: none).
+  const unflatten = (list) => {
+    const memo = new Map()
+    const revive = (index) => {
+      if (typeof index !== 'number' || index < 0 || index >= list.length) return null
+      if (memo.has(index)) return memo.get(index)
+      const value = list[index]
+      if (Array.isArray(value)) { const out = []; memo.set(index, out); for (const item of value) out.push(revive(item)); return out }
+      if (value && typeof value === 'object') { const out = {}; memo.set(index, out); for (const [key, item] of Object.entries(value)) out[key] = revive(item); return out }
+      return value
+    }
+    return revive(0)
+  }
+  let model = raw.pageModel
+  if (typeof model?.data === 'string') { try { model = unflatten(JSON.parse(model.data)) } catch { model = null } }
+
   const ld = (raw.jsonLd || []).flatMap(flat)
-  const property = raw.pageModel?.propertyData ?? null // Rightmove
+  const property = model?.propertyData ?? null // Rightmove
   const meta = raw.meta || {}
   const site = String(raw.host || '').replace(/^www\./, '')
   const known = { 'rightmove.co.uk': 'Rightmove', 'zoopla.co.uk': 'Zoopla', 'onthemarket.com': 'OnTheMarket', 'openrent.co.uk': 'OpenRent', 'spareroom.co.uk': 'SpareRoom', 'homegate.ch': 'Homegate', 'immoscout24.ch': 'ImmoScout24' }
@@ -97,7 +114,8 @@ export function parseListing(raw, today) {
 
   const addressOf = (value) => typeof value === 'string' ? str(value)
     : value && typeof value === 'object' ? [value.streetAddress, value.addressLocality, value.postalCode].map(str).filter(Boolean).join(', ') || null : null
-  const address = str(property?.address?.displayAddress) ?? ld.map((item) => addressOf(item.address)).find(Boolean) ?? null
+  const postcode = [property?.address?.outcode, property?.address?.incode].map(str).filter(Boolean).join(' ')
+  const address = (str(property?.address?.displayAddress) && [property.address.displayAddress, postcode].map(str).filter(Boolean).join(', ')) ?? ld.map((item) => addressOf(item.address)).find(Boolean) ?? null
 
   const described = [property?.propertySubType, ...ld.map((item) => [].concat(item['@type'] ?? []).join(' ')), meta['og:title'], raw.title].filter(Boolean).join(' ').toLowerCase()
   const kind = /\bstudio\b/.test(described) ? 'studio'
@@ -130,7 +148,8 @@ export function parseListing(raw, today) {
   const imageOf = (value) => typeof value === 'string' ? https(value) : Array.isArray(value) ? imageOf(value[0]) : value && typeof value === 'object' ? https(value.url ?? value.contentUrl) : null
   const image = https(property?.images?.[0]?.url) ?? https(meta['og:image']) ?? ld.map((item) => imageOf(item.image)).find(Boolean) ?? undefined
 
-  const title = str(String(meta['og:title'] ?? raw.title ?? '').split(/ [|–-] (?=[^|–-]*$)/)[0])?.slice(0, 200) ?? undefined
+  // The page title, not og:title: Rightmove's og:title is share text ("Check out this…").
+  const title = str(String(str(raw.title) ?? meta['og:title'] ?? '').split(/ [|–-] (?=[^|–-]*$)/)[0])?.slice(0, 200) ?? undefined
   const url = https(String(raw.url || '').split('#')[0]) ?? undefined
 
   if (!rent && !coordinates && !address) return null

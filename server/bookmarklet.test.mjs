@@ -16,6 +16,18 @@ test('reads a Rightmove page model', () => {
     furnished: false, availableFrom: '2026-12-01', image: 'https://media.rightmove.co.uk/b.jpg' })
 })
 
+test('reads Rightmove\'s flattened __PAGE_MODEL', () => {
+  const data = [{ propertyData: 1 }, { prices: 2, address: 4, location: 7, bedrooms: 10, propertySubType: 11, lettings: 12, buildingId: -1 },
+    { primaryPrice: 3 }, '£1,950 pcm', { displayAddress: 5, outcode: 6, incode: -1 }, 'Eastwood Street, London', 'SW16',
+    { latitude: 8, longitude: 9 }, 51.419587, -0.144628, 2, 'Flat', { letAvailableDate: 13, furnishType: -1 }, 'Now']
+  const home = parseListing({ ...base, host: 'www.rightmove.co.uk', title: '2 bedroom flat for rent in Eastwood Street, London, SW16',
+    meta: { 'og:title': 'Check out this 2 bedroom flat for rent on Rightmove' }, pageModel: { data: JSON.stringify(data) } }, '2026-11-29')
+  assert.equal(home.title, '2 bedroom flat for rent in Eastwood Street, London, SW16')
+  assert.equal(home.address, 'Eastwood Street, London, SW16')
+  assert.deepEqual(home.coordinates, [-0.144628, 51.419587])
+  assert.deepEqual([home.price, home.bedrooms, home.kind, home.availableFrom], [1950, 2, 'apartment', '2026-11-29'])
+})
+
 test('turns a weekly rent into a monthly one and reads "Now" as today', () => {
   const home = parseListing({ ...base, pageModel: { propertyData: { prices: { primaryPrice: '£300 pw' }, propertySubType: 'House Share', lettings: { letAvailableDate: 'Now' } } } }, '2026-11-29')
   assert.equal(home.price, 1300)

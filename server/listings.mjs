@@ -64,6 +64,13 @@ export function createListingService({ dir = dataDir, connectors = registered } 
     return listing
   }
 
+  // A home you added from this listing link, if any (the Telegram bot skips repeats).
+  async function findMine(sourceUrl) {
+    const data = await readMine()
+    const item = (data.listings ?? []).find((entry) => entry?.sourceUrl === sourceUrl)
+    return item ? cleanListing(item, { source: 'My homes', fetchedAt: Date.now() }) : null
+  }
+
   async function removeHome(id) {
     const data = await readMine()
     const listings = (data.listings ?? []).filter((item) => item?.id !== id)
@@ -126,5 +133,5 @@ export function createListingService({ dir = dataDir, connectors = registered } 
       reason: listings.length ? undefined : `No stored homes around ${query.city}.` } }
   }
 
-  return { getListings, coverage, addHome, removeHome }
+  return { getListings, coverage, addHome, findMine, removeHome }
 }
