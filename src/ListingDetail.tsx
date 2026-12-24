@@ -45,6 +45,9 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
     return () => controller.abort()
   }, [listing.id])
   const several = trips.length > 1
+  // Passing is a way out, not a step.
+  const steps = savedStatuses.filter(({ id }) => id !== 'passed')
+  const reached = steps.findIndex(({ id }) => id === saved?.status)
   const facts: [string, string][] = [
     ['Type', listing.kind ? kindLabels[listing.kind] : ''],
     ['Rooms', homeRooms(listing) ? roomsLabel(homeRooms(listing)!) : ''],
@@ -74,9 +77,11 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
 
     {saved && <section className="detail-section">
       <h3>Your progress</h3>
-      <div className="chip-row" role="radiogroup" aria-label="Progress">{savedStatuses.map((option) => <button key={option.id} type="button" role="radio" aria-checked={saved.status === option.id}
-        className={`chip ${saved.status === option.id ? 'on' : ''}`} onClick={() => onUpdateSaved(listing.id, { status: option.id })}>{option.label}</button>)}</div>
+      <div className="steps" role="radiogroup" aria-label="Progress">{steps.map((option, index) => <button key={option.id} type="button" role="radio" aria-checked={index === reached}
+        className={index <= reached ? 'done' : ''} onClick={() => onUpdateSaved(listing.id, { status: option.id })}>{option.label}</button>)}</div>
       <textarea className="note" placeholder="Notes: questions for the landlord, viewing times…" value={saved.note} onChange={(event) => onUpdateSaved(listing.id, { note: event.target.value })} />
+      <button type="button" className={`button subtle passed ${saved.status === 'passed' ? 'on' : ''}`} aria-pressed={saved.status === 'passed'}
+        onClick={() => onUpdateSaved(listing.id, { status: saved.status === 'passed' ? 'saved' : 'passed' })}>{saved.status === 'passed' ? 'Passed on this one' : 'Pass on this one'}</button>
     </section>}
 
     <section className="detail-section">

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, Bell, ChevronDown, Crosshair, Info, MapPin, Pencil, Plus, RefreshCw, X } from 'lucide-react'
+import { ArrowUpRight, Bell, Check, ChevronDown, Crosshair, Info, MapPin, Pencil, Plus, RefreshCw, X } from 'lucide-react'
 import AddHome from './AddHome'
 import { accessForListings, chainColor, dailyKinds, indexTransit, nearLine, shownPlaces, type PlaceChoices } from './access'
 import { fetchAlertSearches, fetchChains, fetchCoverage, fetchJourneys, fetchLines, fetchListings, fetchParks, fetchPois, fetchReach, fetchRoute, fetchTrips, placeAt, removeHome, type AlertSearch } from './api'
@@ -74,6 +74,7 @@ function useMedia(query: string) {
 
 export default function App() {
   const [city, setCity] = useStoredState<Place>('houser.city', LONDON, isPlace)
+  const [recentCities, setRecentCities] = useStoredState<Place[]>('houser.cities', [], (value) => Array.isArray(value) && value.every(isPlace))
   const [anchors, setAnchors] = useStoredState<Place[]>('houser.anchors', legacyPlaces, (value) => Array.isArray(value) && value.length <= MAX_PLACES
     && value.every((place) => isPlace(place) && distanceKm((place as Place).coordinates, city.coordinates) <= 60))
   const [mode, setMode] = useStoredState<TravelMode>('houser.mode', 'bike', oneOf(travelModes))
@@ -333,6 +334,7 @@ export default function App() {
 
   const chooseCity = (place: Place) => {
     setChoosingCity(false)
+    setRecentCities([city, ...recentCities].filter((item, index, all) => item.name !== place.name && all.findIndex(({ name }) => name === item.name) === index).slice(0, 4))
     setCity({ ...place, city: place.city || place.name })
     setSelectedId(null)
     setLineFilter(null)
@@ -452,18 +454,19 @@ export default function App() {
       {isMobile && <SheetHandle sheet={sheet} heights={sheetHeights} onChange={setSheet} />}
       <header className="panel-head">
         {choosingCity ? <>
-          <PlaceSearch label="Search for a city" placeholder="Another city…" cities countries={coverage} autoFocus onPick={chooseCity} onCancel={() => setChoosingCity(false)} />
+          <PlaceSearch label="Search for a city" placeholder="Another city…" cities countries={coverage} recent={recentCities} autoFocus onPick={chooseCity} onCancel={() => setChoosingCity(false)} />
           <button type="button" className="icon-button" aria-label="Close search" onClick={() => setChoosingCity(false)}><X size={16} aria-hidden /></button>
         </> : <>
           <span className="wordmark">houser</span>
           <button type="button" className="button subtle" aria-label={`${city.name}, change city`} onClick={() => setChoosingCity(true)}>{city.name} <ChevronDown size={16} aria-hidden /></button>
-          <button type="button" className="button primary" onClick={() => setAdding(true)}><Plus size={16} aria-hidden /> Add a home</button>
+          <button type="button" className={`button ${selected || adding ? '' : 'primary'}`} onClick={() => setAdding(true)}><Plus size={16} aria-hidden /> Add a home</button>
         </>}
       </header>
 
       <div className="panel-scroll" ref={scroller}>
         {adding ? <AddHome key={imported ? 'imported' : 'blank'} city={city} currency={newHomeCurrency} imported={imported} onBack={() => { setAdding(false); setImported(null) }}
-          onAdded={(listing) => { setAdding(false); setImported(null); setTab('homes'); loadHousing(); setSelectedId(listing.id) }} />
+          onAdded={(listing) => { setAdding(false); setImported(null); setTab('homes'); loadHousing(); setSelectedId(listing.id)
+            setNotice({ text: 'Added to your map', undo: () => { setNotice(null); removeHome(listing.id).then(() => { closeDetail(); loadHousing() }) } }) }} />
           : selected ? <ListingDetail busShown={needBus} listing={selected} altRoute={altRoute} mode={mode} accessIndex={accessIndex}
           trips={tripsOf(selected).map(({ trip }, index) => ({ place: anchors[index], trip, route: routes[placeKey(anchors[index])] ?? null, journeys: journeys[placeKey(anchors[index])] ?? null }))} choices={placeChoices}
           saved={saved[selected.id]} onBack={closeDetail} onRemove={selected.id.startsWith('mine:') ? () => removeHome(selected.id).then(() => { closeDetail(); loadHousing() }) : undefined} onToggleSave={toggleSaved} onUpdateSaved={updateSaved} />
@@ -536,7 +539,7 @@ export default function App() {
           </>}
       </div>
 
-      {notice && <p className="notice" role="status">{notice.text}<button type="button" className="link-button" onClick={notice.undo}>Undo</button></p>}
+      {notice && <p className="notice" role="status"><Check size={16} aria-hidden />{notice.text}<button type="button" className="link-button" onClick={notice.undo}>Undo</button></p>}
       <footer className="panel-foot">
         <span className="sources">
           {housing.state === 'loading' ? `Looking for homes around ${city.name}…` : <>{sourceSummary.length ? sourceSummary : 'No housing sources'}{housing.updatedAt ? <span className="muted"> · stored {timeAgo(housing.updatedAt)}</span> : null}</>}

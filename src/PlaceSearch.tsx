@@ -15,13 +15,15 @@ interface Props {
   autoFocus?: boolean
   // Starts the search with this text, e.g. an address read off a listing page.
   initialQuery?: string
+  // Offered before anything is typed.
+  recent?: Place[]
   onPick: (place: Place) => void
   onCancel?: () => void
 }
 
-export default function PlaceSearch({ label, placeholder, cities, near, countries, autoFocus, initialQuery, onPick, onCancel }: Props) {
+export default function PlaceSearch({ label, placeholder, cities, near, countries, autoFocus, initialQuery, recent = [], onPick, onCancel }: Props) {
   const [query, setQuery] = useState(initialQuery ?? '')
-  const [results, setResults] = useState<Place[]>([])
+  const [found, setFound] = useState<Place[]>([])
   const [state, setState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle')
   const [active, setActive] = useState(0)
   const [open, setOpen] = useState(false)
@@ -32,12 +34,12 @@ export default function PlaceSearch({ label, placeholder, cities, near, countrie
 
   useEffect(() => {
     const text = query.trim()
-    if (text.length < 2) { setResults([]); setState('idle'); return }
+    if (text.length < 2) { setFound([]); setState('idle'); return }
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setState('loading')
       searchPlaces(text, { cities, near: nearRef.current, countries }, controller.signal)
-        .then((places) => { setResults(places); setActive(0); setState('done') })
+        .then((places) => { setFound(places); setActive(0); setState('done') })
         .catch(() => { if (!controller.signal.aborted) setState('error') })
     }, 250)
     return () => { clearTimeout(timer); controller.abort() }
@@ -46,11 +48,13 @@ export default function PlaceSearch({ label, placeholder, cities, near, countrie
   const pick = (place: Place) => {
     onPick(place)
     setQuery('')
-    setResults([])
+    setFound([])
     setOpen(false)
   }
 
-  const showList = open && query.trim().length >= 2
+  const typed = query.trim().length >= 2
+  const results = typed ? found : recent
+  const showList = open && (typed || recent.length > 0)
 
   return <div className="place-search">
     <label className="search-field">
