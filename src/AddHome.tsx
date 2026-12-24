@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, Bookmark, MapPin, X } from 'lucide-react'
 import { addHome, fetchBookmarklet } from './api'
-import { kindLabels } from './format'
+import { countsBedrooms, kindLabels } from './format'
 import { ADD_HOME_MAX_KM, distanceKm } from './geo'
 import PlaceSearch from './PlaceSearch'
 import type { ImportedHome, Listing, ListingKind, Place } from './types'
@@ -29,8 +29,10 @@ export default function AddHome({ city, currency: cityCurrency, imported, onBack
   const [price, setPrice] = useState(imported?.price ? String(imported.price) : '')
   const [currency, setCurrency] = useState(imported?.currency ?? cityCurrency)
   const [kind, setKind] = useState<ListingKind | ''>(imported?.kind ?? '')
-  // Houser's rooms count the living room, as Swiss listings do; a UK "2 bed" is 3 rooms.
-  const [rooms, setRooms] = useState(imported?.bedrooms != null && imported.kind !== 'room' && imported.kind !== 'studio' ? String(imported.bedrooms + 1) : '')
+  // Typed as the country counts them; stored rooms count the living room, so a UK "2 bed" is 3 rooms.
+  const inBedrooms = countsBedrooms(city.countryCode)
+  const livingRoom = inBedrooms ? 1 : 0
+  const [rooms, setRooms] = useState(imported?.bedrooms != null && imported.kind !== 'room' && imported.kind !== 'studio' ? String(imported.bedrooms + 1 - livingRoom) : '')
   const [link, setLink] = useState(imported?.url ?? '')
   const [title, setTitle] = useState(imported?.title ?? '')
   const bookmarklet = useRef<HTMLAnchorElement>(null)
@@ -59,10 +61,11 @@ export default function AddHome({ city, currency: cityCurrency, imported, onBack
       onAdded(await addHome({
         coordinates: place.coordinates, price: Number(price), currency: currency.trim().toUpperCase(), country: place.countryCode,
         title: title.trim() || [kind ? kindLabels[kind] : 'Home', place.name].join(' on '), address: [place.name, place.detail].filter(Boolean).join(', '),
-        kind: kind || undefined, rooms: rooms ? Number(rooms) : undefined, sourceUrl: link.trim() || undefined,
+        kind: kind || undefined, rooms: rooms ? Number(rooms) + livingRoom : undefined, sourceUrl: link.trim() || undefined,
         // The listing's own map pin is exact; an address search lands on the street.
         coordinateAccuracy: place.id === IMPORTED_ID ? 'exact' : 'approximate',
         ...(imported && { bedrooms: imported.bedrooms, areaM2: imported.areaM2, furnished: imported.furnished, availableFrom: imported.availableFrom, image: imported.image }),
+        ...(inBedrooms && rooms && { bedrooms: Number(rooms) }),
       }))
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the home')
@@ -75,7 +78,7 @@ export default function AddHome({ city, currency: cityCurrency, imported, onBack
     <h2>{imported ? `Add a home from ${imported.source}` : 'Add a home'}</h2>
     {imported
       ? <p className="muted">Filled in from the listing{imported.coordinates ? ', at its map pin' : ''}. Check it, then add it.</p>
-      : <p className="muted">Saved to data/my-homes.json on this computer, then shown with trip times like any other home.</p>}
+      : <p className="muted">It shows on the map with trip times, like any other home.</p>}
     {imported?.image && <img className="import-photo" src={imported.image} alt="" />}
     {!imported && <div className="bookmarklet" hidden={!bookmarkletReady}>
       <p><strong>From Rightmove, Zoopla or an agent’s site</strong></p>
@@ -97,7 +100,7 @@ export default function AddHome({ city, currency: cityCurrency, imported, onBack
     <div className="field-row">
       <label className="field"><span>Type</span><select value={kind} onChange={(event) => setKind(event.target.value as ListingKind | '')}>
         <option value="">Not sure</option>{kinds.map((item) => <option key={item} value={item}>{kindLabels[item]}</option>)}</select></label>
-      <label className="field narrow"><span>Rooms</span><input type="number" min="0" step="0.5" value={rooms} onChange={(event) => setRooms(event.target.value)} /></label>
+      <label className="field narrow"><span>{inBedrooms ? 'Bedrooms' : 'Rooms'}</span><input type="number" min="0" step={inBedrooms ? 1 : 0.5} value={rooms} onChange={(event) => setRooms(event.target.value)} /></label>
     </div>
     <label className="field"><span>Link to the listing <small className="muted">optional</small></span><input type="url" pattern="https://.*" placeholder="https://…" value={link} onChange={(event) => setLink(event.target.value)} /></label>
     <label className="field"><span>Name <small className="muted">optional</small></span><input maxLength={200} placeholder={place ? `${kind ? kindLabels[kind] : 'Home'} on ${place.name}` : ''} value={title} onChange={(event) => setTitle(event.target.value)} /></label>

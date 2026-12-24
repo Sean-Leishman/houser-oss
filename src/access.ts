@@ -107,11 +107,14 @@ function uniqueLines(indexes: number[], transit: TransitData) {
 }
 
 export function nearbyStops(point: Coordinates, index: AccessIndex, radiusKm = .8, limit = 5): StopNearby[] {
-  return index.stops.near(point, radiusKm).map(({ item, km }) => {
+  const seen = new Set<string>()
+  return index.stops.near(point, radiusKm).map(({ item: stop, km }) => {
+    const item = { ...stop, name: stop.name.replace(/ platforms? \w+$/i, '') }
     const lines = uniqueLines(item.lines, index.transit)
     const day = lines.filter((entry) => !entry.line.night)
     return { stop: item, km, lines: day, nightLines: lines.length - day.length }
-  }).filter((entry) => entry.lines.length).slice(0, limit)
+  // One row a stop, not one a platform.
+  }).filter(({ lines, stop }) => lines.length && !seen.has(stop.name) && seen.add(stop.name)).slice(0, limit)
 }
 
 export function nearestChains(point: Coordinates, index: AccessIndex, kind: DailyKind, hidden: string[], limit = 3): NearestPlace[] {

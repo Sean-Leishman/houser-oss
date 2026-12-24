@@ -54,6 +54,8 @@ export function useSavedHomes() {
   const update = useCallback((id: string, change: Partial<Pick<SavedHome, 'status' | 'note'>>) => setSaved((current) =>
     current[id] ? { ...current, [id]: { ...current[id], ...change } } : current), [setSaved])
 
+  const restore = useCallback((entry: SavedHome) => setSaved((current) => ({ ...current, [entry.listing.id]: entry })), [setSaved])
+
   const adoptLegacy = useCallback((listings: Listing[]) => {
     const legacy = read<Record<string, string>>(LEGACY_KEY, {})
     const found = listings.filter((listing) => legacyStatus[legacy[listing.id]])
@@ -67,5 +69,5 @@ export function useSavedHomes() {
     write(LEGACY_KEY, legacy)
   }, [setSaved])
 
-  return { saved, toggle, update, adoptLegacy }
+  return { saved, toggle, update, restore, adoptLegacy }
 }

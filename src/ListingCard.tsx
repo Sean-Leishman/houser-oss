@@ -41,6 +41,8 @@ function ListingCard({ listing, trips, mode, access, lineModes, saved, status, s
           {trips.some(({ trip }) => trip) && <span className="card-trip" title={trips.map(({ name, trip }) => `${name}: ${trip ? `${trip.routed ? '' : '≈ '}${trip.minutes} min` : 'too far'}`).join('\n')}>
             <ModeIcon size={14} aria-hidden />{trips.map(({ trip }) => trip ? `${trip.routed ? '' : '≈'}${trip.minutes}` : '–').join(' · ')} min</span>}
           {cardLines(access, 2, lineModes).map((entry) => <span key={entry.index} className="line-near"><LineBadge line={entry.line} />{formatDistance(entry.km)}</span>)}
+        </span>
+        <span className="card-data nearby">
           {access && access.food > 0 && <span className="place-near" title="Greengrocers, butchers, bakers, fishmongers, delis and markets within a 10-minute walk"><Carrot size={14} aria-hidden />{access.food} food shops</span>}
           {dailyKinds.map((kind) => {
             const place = access?.nearest[kind]

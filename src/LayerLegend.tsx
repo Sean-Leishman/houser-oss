@@ -16,14 +16,13 @@ interface Props {
   chains: Record<DailyKind, ChainCount[]>
   chainColor: (kind: DailyKind, chain: string) => string
   choices: PlaceChoices
-  collapsed: boolean
   onToggleMode: (mode: TransitMode) => void
   onTogglePlace: (place: PlaceCategory) => void
   onChoose: (kind: DailyKind, choice: PlaceChoice) => void
 }
 
-export default function LayerLegend({ lineModes, places, lineCounts, transitState, chains, chainColor, choices, collapsed, onToggleMode, onTogglePlace, onChoose }: Props) {
-  const [open, setOpen] = useState(!collapsed)
+export default function LayerLegend({ lineModes, places, lineCounts, transitState, chains, chainColor, choices, onToggleMode, onTogglePlace, onChoose }: Props) {
+  const [open, setOpen] = useState(false)
   const [openChains, setOpenChains] = useState<DailyKind | null>(null)
   if (!open) return <button type="button" className="legend-toggle" onClick={() => setOpen(true)}><Layers size={16} aria-hidden /> Layers</button>
 
@@ -48,7 +47,7 @@ export default function LayerLegend({ lineModes, places, lineCounts, transitStat
         </button>)}
       </div>
       <div className="legend-group">
-        <span className="legend-caption">Chains</span>
+        <span className="legend-caption">Chains, when zoomed in</span>
         {dailyKinds.map((kind) => {
           const Icon = placeIcons[kind]
           const hidden = choices[kind].hidden

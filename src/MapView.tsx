@@ -3,22 +3,23 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { AttributionControl, Map as MapLibre, Marker, NavigationControl, Popup, setWorkerUrl, type ExpressionSpecification, type FilterSpecification, type GeoJSONSource, type MapMouseEvent } from 'maplibre-gl'
 import type { Feature, FeatureCollection, Geometry, Polygon } from 'geojson'
 import { circle, cityView, loadedArea, type Bounds } from './geo'
-import { initials, money, textOn } from './format'
+import { initials, lineLabel, money, textOn } from './format'
 import { placeCategories, type PlaceCategory, type ReachMinutes } from './layers'
 import { OTHER_CHAIN, type ChainMarker } from './access'
 // MapLibre 6 looks for its worker beside its own module, which a Vite build does not emit; bundle it and say where.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import type { Coordinates, Listing, ParkPolygon, Place, ReachArea, Route, TransitData, TransitMode } from './types'
+import type { Coordinates, Listing, ParkPolygon, Place, ReachArea, Route, TransitData, TransitLine, TransitMode } from './types'
 
 setWorkerUrl(workerUrl)
 
 type Theme = 'light' | 'dark'
 const STYLES: Record<Theme, string> = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' }
 const COLORS = {
-  light: { ink: '#1b1a17', paper: '#fffdf8', accent: '#d9442a', saved: '#2f7d4f', veil: '#f3efe6', park: '#9dc48a', label: '#1b1a17', halo: '#fffdf8' },
+  light: { ink: '#1b1a17', paper: '#fffdf8', accent: '#c93a21', saved: '#2f7d4f', veil: '#f3efe6', park: '#9dc48a', label: '#1b1a17', halo: '#fffdf8' },
   dark: { ink: '#f1ede4', paper: '#1b1a17', accent: '#ff6a4d', saved: '#5fbf85', veil: '#0c0c0b', park: '#3f6b3a', label: '#f1ede4', halo: '#1b1a17' },
 }
 const RING_MINUTES = [5, 10]
+const DAILY_ZOOM = 13.5
 const RING_KM = (minutes: number) => minutes / 60 * 4.8 / 1.25
 const collection = <G extends Geometry>(features: Feature<G>[] = []): FeatureCollection<G> => ({ type: 'FeatureCollection', features })
 const HOME_LAYERS = ['home-focus', 'home-pins']
@@ -146,7 +147,7 @@ function install(map: MapLibre, theme: Theme) {
   map.addLayer({ id: 'route', type: 'line', source: 'route', filter: ['!=', ['get', 'alt'], true], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': c.accent, 'line-width': 4 } })
   map.addLayer({ id: 'stops-bus', type: 'circle', source: 'stops', minzoom: 15, filter: ['==', ['get', 'rail'], false],
     paint: { 'circle-radius': 3, 'circle-color': c.paper, 'circle-stroke-color': c.ink, 'circle-stroke-width': 1, 'circle-stroke-opacity': .6 } })
-  map.addLayer({ id: 'stops-rail', type: 'circle', source: 'stops', minzoom: 11.5, filter: ['==', ['get', 'rail'], true],
+  map.addLayer({ id: 'stops-rail', type: 'circle', source: 'stops', minzoom: 12.5, filter: ['==', ['get', 'rail'], true],
     paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11.5, 2.2, 16, 5.5], 'circle-color': c.paper, 'circle-stroke-color': c.ink, 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11.5, 1, 16, 2] } })
   map.addLayer({ id: 'stop-labels', type: 'symbol', source: 'stops', minzoom: 14, filter: ['==', ['get', 'rail'], true],
     layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, .9], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 8 },
@@ -165,13 +166,14 @@ function install(map: MapLibre, theme: Theme) {
     paint: { 'text-color': c.label, 'text-halo-color': c.halo, 'text-halo-width': 1.4 } })
 
   const independent: ExpressionSpecification = ['==', ['get', 'independent'], true]
-  map.addLayer({ id: 'daily-dots', type: 'circle', source: 'daily', paint: {
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['case', independent, 2.5, 6.5], 13, ['case', independent, 4, 9], 16, ['case', independent, 6, 12]],
+  // Only up close: a city has hundreds of shops and gyms, and they buried the homes.
+  map.addLayer({ id: 'daily-dots', type: 'circle', source: 'daily', minzoom: DAILY_ZOOM, paint: {
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, ['case', independent, 4, 9], 16, ['case', independent, 6, 12]],
     'circle-color': ['get', 'color'],
     'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'gym'], c.ink, c.paper],
-    'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 2.5] } })
-  map.addLayer({ id: 'daily-initials', type: 'symbol', source: 'daily', filter: ['==', ['get', 'independent'], false],
-    layout: { 'text-field': ['get', 'initials'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 10, 7.5, 13, 9.5, 16, 11.5], 'text-allow-overlap': true, 'text-ignore-placement': true },
+    'circle-stroke-width': 2.5 } })
+  map.addLayer({ id: 'daily-initials', type: 'symbol', source: 'daily', minzoom: DAILY_ZOOM, filter: ['==', ['get', 'independent'], false],
+    layout: { 'text-field': ['get', 'initials'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 9.5, 16, 11.5], 'text-allow-overlap': true, 'text-ignore-placement': true },
     paint: { 'text-color': ['get', 'text'] } })
   map.addLayer({ id: 'daily-labels', type: 'symbol', source: 'daily', minzoom: 14.5,
     layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, 1.35], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 8 },
@@ -192,7 +194,7 @@ function install(map: MapLibre, theme: Theme) {
     'icon-allow-overlap': true, 'text-allow-overlap': true, 'symbol-sort-key': ['get', 'price'] as ExpressionSpecification,
   })
   map.addLayer({ id: 'home-pins', type: 'symbol', source: 'homes', filter: ['!', ['has', 'point_count']], layout: pin(['case', ['==', ['get', 'saved'], true], 'pill-saved', 'pill'], 12), paint: { 'text-color': c.paper } })
-  map.addLayer({ id: 'home-focus', type: 'symbol', source: 'home-focus', layout: pin('pill-focus', 13), paint: { 'text-color': '#fff' } })
+  map.addLayer({ id: 'home-focus', type: 'symbol', source: 'home-focus', layout: pin('pill-focus', 13), paint: { 'text-color': c.paper } })
 }
 
 function element(tag: string, className?: string, text?: string) {
@@ -202,8 +204,8 @@ function element(tag: string, className?: string, text?: string) {
   return node
 }
 
-function badge(line: { code: string, mode: string, color: string }) {
-  const node = element('span', 'line-badge', line.code.length <= 5 ? line.code : line.mode)
+function badge(line: TransitLine) {
+  const node = element('span', 'line-badge', lineLabel(line))
   node.style.background = line.color
   node.style.color = textOn(line.color)
   return node
@@ -254,6 +256,11 @@ export default function MapView(props: MapViewProps) {
     map.setFilter('transit', modes)
     map.setFilter('transit-focus', ['==', ['get', 'index'], lineFilter ?? -1])
     map.setPaintProperty('transit', 'line-opacity', lineFilter == null ? ['match', ['get', 'mode'], 'bus', .5, .9] : ['case', ['==', ['get', 'index'], lineFilter], 1, .12])
+    // Across the whole city the homes come first, so lines are mixed with paper there; up close they matter.
+    // Mixed, not see-through: where many services share a track, see-through lines add up to a solid one.
+    const color: ExpressionSpecification = ['to-color', ['get', 'color']]
+    map.setPaintProperty('transit', 'line-color', lineFilter == null
+      ? ['interpolate', ['linear'], ['zoom'], 12.5, ['interpolate', ['linear'], .55, 0, color, 1, COLORS[latest.current.theme].paper], 14.5, color] : color)
     map.setFilter('stops-rail', ['all', ['==', ['get', 'rail'], true], modeFilter(lineModes)])
     map.setFilter('stops-bus', ['all', ['==', ['get', 'rail'], false], modeFilter(lineModes)])
     map.setFilter('stop-labels', ['all', ['==', ['get', 'rail'], true], modeFilter(lineModes)])

@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUpRight, Carrot, Heart, Star, Trash2 } from 'lucide-rea
 import { fetchGyms, type RatedGym } from './api'
 import { dailyKinds, foodNear, nearbyStops, nearestChains, OTHER_CHAIN, type AccessIndex, type PlaceChoices } from './access'
 import { distanceKm, formatDistance, walkingMinutes } from './geo'
-import { altModes, availability, homeRooms, kindLabels, modeLabels, money, modeVerbs, routeFacts, roomsLabel, timeAgo } from './format'
+import { altModes, availability, duration, homeBedrooms, homeRooms, kindLabels, lineLabel, modeLabels, money, modeVerbs, routeFacts, roomsLabel, timeAgo } from './format'
 import LineBadge from './LineBadge'
 import { modeIcons, placeIcons } from './ListingCard'
 import { savedStatuses, type SavedHome, type SavedStatus } from './storage'
@@ -49,7 +49,7 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
     ['Type', listing.kind ? kindLabels[listing.kind] : ''],
     ['Rooms', homeRooms(listing) ? roomsLabel(homeRooms(listing)!) : ''],
     ['Size', listing.areaM2 ? `${listing.areaM2} m²` : ''],
-    ['Bedrooms', listing.bedrooms && listing.kind !== 'room' && listing.kind !== 'studio' ? `${listing.bedrooms}${listing.bedroomsEstimated ? ' (from room count)' : ''}` : ''],
+    ['Bedrooms', homeBedrooms(listing) ? `${homeBedrooms(listing)}${listing.bedroomsEstimated ? ' (from room count)' : ''}` : ''],
     ['Furnished', listing.furnished == null ? '' : listing.furnished ? 'Yes' : 'No'],
     ['Available', availability(listing.availableFrom) ?? ''],
   ]
@@ -68,10 +68,16 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
     <div className="detail-actions">
       {listing.sourceUrl && <a className="button primary" href={listing.sourceUrl} target="_blank" rel="noreferrer">{listing.id.startsWith('mine:') ? 'Open listing' : `View on ${listing.source}`} <ArrowUpRight size={16} aria-hidden /></a>}
       <button type="button" className={`button ${saved ? 'saved' : ''}`} aria-pressed={Boolean(saved)} onClick={() => onToggleSave(listing)}><Heart size={16} aria-hidden /> {saved ? 'Saved' : 'Save'}</button>
-      {onRemove && <button type="button" className="button subtle" onClick={() => { if (window.confirm('Remove this home you added?')) onRemove() }}><Trash2 size={16} aria-hidden /> Remove</button>}
     </div>
 
     {known.length > 0 && <dl className="facts">{known.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+
+    {saved && <section className="detail-section">
+      <h3>Your progress</h3>
+      <div className="chip-row" role="radiogroup" aria-label="Progress">{savedStatuses.map((option) => <button key={option.id} type="button" role="radio" aria-checked={saved.status === option.id}
+        className={`chip ${saved.status === option.id ? 'on' : ''}`} onClick={() => onUpdateSaved(listing.id, { status: option.id })}>{option.label}</button>)}</div>
+      <textarea className="note" placeholder="Notes: questions for the landlord, viewing times…" value={saved.note} onChange={(event) => onUpdateSaved(listing.id, { note: event.target.value })} />
+    </section>}
 
     <section className="detail-section">
       <h3>{several ? 'Your trips' : 'Your trip'}</h3>
@@ -80,13 +86,14 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
         const planned = mode === 'transit' ? journeys?.find((slot) => slot.id === 'morning')?.journey : null
         const minutes = planned ? planned.door : route ? Math.round(route.duration / 60) : trip?.minutes
         const routed = Boolean(planned) || Boolean(route) || Boolean(trip?.routed)
-        const alt = index === 0 ? altRoute : null
+        // Often the quiet way is the same way: say it once.
+        const alt = index === 0 && altRoute && route && JSON.stringify(altRoute.geometry) !== JSON.stringify(route.geometry) ? altRoute : null
         return <p key={place.id} className="trip-line"><ModeIcon size={18} aria-hidden />
           {minutes == null ? <span><strong>Too far</strong> to {place.name}</span>
-            : <span><strong>{routed ? '' : '≈ '}{minutes} min</strong> {modeVerbs[mode]} to {place.name}
+            : <span><strong>{routed ? '' : '≈ '}{duration(minutes)}</strong> {modeVerbs[mode]} to {place.name}
             {planned && <small> · weekday 08:30 from TfL</small>}
             {route && <small>{routeFacts(route)}</small>}
-            {alt && <small className="block">{modeLabels[altModes[mode]!]} route: {Math.round(alt.duration / 60)} min{routeFacts(alt)} (dashed on the map)</small>}
+            {alt && <small className="block">{modeLabels[altModes[mode]!]} route: {duration(Math.round(alt.duration / 60))}{routeFacts(alt)} (dashed on the map)</small>}
             {!routed && <small className="block">{mode === 'transit' ? 'Rough estimate from distance. Check the operator’s journey planner.' : 'Estimate from distance. Routed times cover the 500 homes nearest each place.'}</small>}</span>}</p>
       }) : <p className="muted">Add where you go every day to see trip times.</p>}
     </section>
@@ -97,8 +104,8 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
         {several && <p className="journey-place"><strong>{place.name}</strong></p>}
         <ul className="stop-list">{journeys!.map(({ id, label, direction, journey }) => <li key={id}>
           <span>{label} · {direction === 'there' ? `to ${place.name}` : 'home'}
-            {journey && <small className="block">{journey.wait} min wait · {journey.walk} walk · {journey.ride} ride{journey.lines.length > 0 && ` · ${journey.lines.join(', ')}`}</small>}</span>
-          <span>{journey ? <><strong>{journey.door} min</strong><small className="block">arrive {journey.arrive}</small></> : <small>No journey</small>}</span>
+            {journey && <small className="block">{duration(journey.wait)} wait · {journey.walk} min walk · {journey.ride} min ride{journey.lines.length > 0 && ` · ${journey.lines.join(', ')}`}</small>}</span>
+          <span>{journey ? <><strong>{duration(journey.door)}</strong><small className="block">arrive {journey.arrive}</small></> : <small>No journey</small>}</span>
         </li>)}</ul>
       </div>)}
       <small className="muted">Door to door from TfL, National Rail included, for the coming week.</small>
@@ -108,7 +115,7 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
       <h3>Transit nearby</h3>
       <ul className="stop-list">{stops.map(({ stop, km, lines, nightLines }) => <li key={`${stop.name}:${stop.coordinates.join()}`}>
         <div><strong>{stop.name || 'Stop'}</strong><small>{formatDistance(km)} · {walkingMinutes(km)} min walk{nightLines ? ` · ${nightLines} night line${nightLines > 1 ? 's' : ''}` : ''}</small></div>
-        <div className="stop-lines">{lines.slice(0, 8).map((entry) => <LineBadge key={entry.index} line={entry.line} />)}{lines.length > 8 && <small>+{lines.length - 8}</small>}</div>
+        <div className="stop-lines">{lines.filter(({ line }, index) => lines.findIndex((entry) => lineLabel(entry.line) === lineLabel(line)) === index).slice(0, 8).map((entry) => <LineBadge key={entry.index} line={entry.line} />)}</div>
       </li>)}</ul>
       {!busShown && <p className="muted small">Bus stops show when Bus is on in the map layers.</p>}
     </section>}
@@ -147,15 +154,9 @@ export default function ListingDetail({ busShown, listing, trips, altRoute, mode
       <p className="muted small">The five nearest gyms on Google Maps, with their star rating.</p>
     </section>}
 
-    {saved && <section className="detail-section">
-      <h3>Your progress</h3>
-      <div className="chip-row" role="radiogroup" aria-label="Progress">{savedStatuses.map((option) => <button key={option.id} type="button" role="radio" aria-checked={saved.status === option.id}
-        className={`chip ${saved.status === option.id ? 'on' : ''}`} onClick={() => onUpdateSaved(listing.id, { status: option.id })}>{option.label}</button>)}</div>
-      <textarea className="note" placeholder="Notes: questions for the landlord, viewing times…" value={saved.note} onChange={(event) => onUpdateSaved(listing.id, { note: event.target.value })} />
-    </section>}
-
     <p className="detail-source muted small">
       Listed on {listing.source}{listing.lastSeenAt ? `, stored ${timeAgo(listing.lastSeenAt)}` : ''}. {listing.coordinateAccuracy === 'approximate' ? 'Map position is approximate. ' : ''}Confirm details with the advertiser.
     </p>
+    {onRemove && <button type="button" className="button subtle remove-home" onClick={() => { if (window.confirm('Remove this home you added?')) onRemove() }}><Trash2 size={16} aria-hidden /> Remove this home</button>}
   </div>
 }

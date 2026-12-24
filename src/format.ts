@@ -1,4 +1,4 @@
-import type { Listing, ListingKind, Route, TravelMode } from './types'
+import type { Listing, ListingKind, Route, TransitMode, TravelMode } from './types'
 
 const currencyFormats = new Map<string, Intl.NumberFormat>()
 export function money(value: number, currency = 'EUR') {
@@ -28,15 +28,22 @@ export const modeVerbs: Record<TravelMode, string> = { walk: 'on foot', bike: 'b
 
 export const roomsLabel = (rooms: number) => `${Math.floor(rooms) || ''}${rooms % 1 ? '½' : ''} room${rooms > 1 ? 's' : ''}`
 
-export const homeRooms = (listing: Listing) => listing.kind !== 'room' && listing.kind !== 'studio' && listing.rooms ? listing.rooms : null
+// Stored rooms count the living room, as Swiss listings do. Britain counts bedrooms, so homes there show those.
+export const countsBedrooms = (country?: string | null) => country === 'GB'
+// A home added from a link has no country, only its rent's currency.
+const british = ({ country, currency }: Listing) => country ? countsBedrooms(country) : currency === 'GBP'
+const divided = (listing: Listing) => listing.kind !== 'room' && listing.kind !== 'studio'
+export const homeRooms = (listing: Listing) => divided(listing) && !british(listing) && listing.rooms ? listing.rooms : null
+export const homeBedrooms = (listing: Listing) => !divided(listing) ? null
+  : listing.bedrooms || (british(listing) && listing.rooms ? listing.rooms - 1 : 0) || null
 
 export function listingFacts(listing: Listing) {
-  const rooms = homeRooms(listing)
+  const rooms = homeRooms(listing), bedrooms = homeBedrooms(listing)
   return [
     listing.kind ? kindLabels[listing.kind] : null,
     rooms ? roomsLabel(rooms) : null,
     listing.areaM2 ? `${listing.areaM2} m²` : null,
-    !rooms && listing.kind !== 'room' && listing.kind !== 'studio' && listing.bedrooms ? `${listing.bedrooms} bed` : null,
+    !rooms && bedrooms ? `${bedrooms} bed` : null,
     listing.furnished ? 'furnished' : listing.furnished === false ? 'unfurnished' : null,
   ].filter(Boolean).join(' · ')
 }
@@ -56,6 +63,12 @@ export function initials(name: string) {
   if (word === word.toUpperCase()) return word[0]
   return (word.match(/\p{Lu}/gu)?.join('') || word[0]).slice(0, 2).toUpperCase()
 }
+
+export const duration = (minutes: number) => minutes < 90 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+
+const transitNames: Record<TransitMode, string> = { train: 'Train', metro: 'Metro', tram: 'Tram', bus: 'Bus' }
+// "Northern", "GN5" or "Hammersmith & City", but not a route number like 570476 or a timetable's "Dorking => London Waterloo".
+export const lineLabel = ({ code, mode }: { code: string, mode: TransitMode }) => /^(.{1,5}|\D{6,18})$/.test(code) ? code : transitNames[mode]
 
 export function textOn(hex: string) {
   const value = /^#([0-9a-f]{6})$/i.exec(hex)?.[1]

@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, Bell, Crosshair, Info, MapPin, Pencil, Plus, RefreshCw, X } from 'lucide-react'
+import { ArrowUpRight, Bell, ChevronDown, Crosshair, Info, MapPin, Pencil, Plus, RefreshCw, X } from 'lucide-react'
 import AddHome from './AddHome'
 import { accessForListings, chainColor, dailyKinds, indexTransit, nearLine, shownPlaces, type PlaceChoices } from './access'
 import { fetchAlertSearches, fetchChains, fetchCoverage, fetchJourneys, fetchLines, fetchListings, fetchParks, fetchPois, fetchReach, fetchRoute, fetchTrips, placeAt, removeHome, type AlertSearch } from './api'
 import { distanceKm, estimateMinutes, inBounds, loadedArea, walkingMinutes } from './geo'
-import { altModes, kindLabels, modeLabels, modeVerbs, money, timeAgo } from './format'
+import { altModes, countsBedrooms, kindLabels, modeLabels, modeVerbs, money, timeAgo } from './format'
 import { REACH_OPTIONS, placeCategories, transitModes, type PlaceCategory, type ReachMinutes } from './layers'
 import LayerLegend from './LayerLegend'
 import LineBadge from './LineBadge'
@@ -13,6 +13,7 @@ import ListingDetail from './ListingDetail'
 import { mergeNetwork } from './network'
 import PlaceSearch from './PlaceSearch'
 import Popover from './Popover'
+import SheetHandle, { type Sheet } from './SheetHandle'
 import { savedStatuses, useSavedHomes, useStoredState, type SavedStatus } from './storage'
 import type { Coordinates, DailyPlace, HousingSource, ImportedHome, JourneySlot, LineSet, Listing, ListingKind, ParkPolygon, Place, PlaceTrip, Poi, ReachArea, Route, TransitMode, TravelMode, Trip } from './types'
 
@@ -29,7 +30,6 @@ const BUDGET_MIN = 500
 const BUDGET_MAX = 6000
 const BUDGET_STEP = 100
 const PAGE_SIZE = 50
-type Sheet = 'peek' | 'half' | 'full'
 
 interface Housing { state: 'loading' | 'ready' | 'error', listings: Listing[], sources: HousingSource[], updatedAt: number | null, message: string, currency: string }
 const emptyHousing: Housing = { state: 'loading', listings: [], sources: [], updatedAt: null, message: '', currency: 'CHF' }
@@ -113,10 +113,13 @@ export default function App() {
   const [editingAnchor, setEditingAnchor] = useState<number | null>(null)
   const [imported, setImported] = useState<ImportedHome | null>(importedHome)
   const [adding, setAdding] = useState(Boolean(importedHome))
+  const [choosingCity, setChoosingCity] = useState(false)
+  const [tripOpen, setTripOpen] = useState(false)
+  const [notice, setNotice] = useState<{ text: string, undo: () => void } | null>(null)
   // Drop ?import= so a reload doesn't fill the form again.
   useEffect(() => { if (window.location.search) window.history.replaceState(null, '', window.location.pathname) }, [])
   const [sheet, setSheet] = useState<Sheet>('half')
-  const { saved, toggle: toggleSaved, update: updateSaved, adoptLegacy } = useSavedHomes()
+  const { saved, toggle, update: updateSaved, restore, adoptLegacy } = useSavedHomes()
   const isMobile = useMedia('(max-width: 760px)')
   const dark = useMedia('(prefers-color-scheme: dark)')
   const housingRequest = useRef(0)
@@ -277,7 +280,7 @@ export default function App() {
   const matching = useMemo(() => housing.listings.filter((listing) =>
     inBounds(listing.coordinates, area) &&
     (budget == null || listing.price <= budget) &&
-    (!minRooms || (listing.kind !== 'room' && (listing.rooms ?? (listing.bedrooms != null ? listing.bedrooms + 1 : minRooms)) >= minRooms)) &&
+    (!minRooms || (listing.kind !== 'room' && (listing.rooms ?? (listing.kind === 'studio' ? 1 : listing.bedrooms != null ? listing.bedrooms + 1 : minRooms)) >= minRooms)) &&
     (!kinds.length || (listing.kind != null && kinds.includes(listing.kind))) &&
     (lineFilter == null || !accessIndex || nearLine(listing.coordinates, lineFilter, accessIndex)) &&
     (!accessIndex || walkLimits.every((kind) => {
@@ -315,7 +318,21 @@ export default function App() {
     return counts
   }, [transit, bus, rail])
 
+  // Unsaving also drops the home's notes and progress, so offer them back.
+  const toggleSaved = useCallback((listing: Listing) => {
+    const entry = saved[listing.id]
+    toggle(listing)
+    setNotice(entry ? { text: entry.note ? 'Removed from saved, with its notes' : 'Removed from saved', undo: () => { restore(entry); setNotice(null) } } : null)
+  }, [saved, toggle, restore])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 6000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
   const chooseCity = (place: Place) => {
+    setChoosingCity(false)
     setCity({ ...place, city: place.city || place.name })
     setSelectedId(null)
     setLineFilter(null)
@@ -324,11 +341,15 @@ export default function App() {
   }
 
   // index === anchors.length adds a place.
-  const setAnchorAt = (index: number, place: Place) => setAnchors((current) => {
-    const next = [...current]
-    next[Math.min(index, current.length)] = place
-    return next
-  })
+  const setAnchorAt = (index: number, place: Place) => {
+    // The first place is what makes the travel settings mean something, so show them then.
+    if (!anchors.length) setTripOpen(true)
+    setAnchors((current) => {
+      const next = [...current]
+      next[Math.min(index, current.length)] = place
+      return next
+    })
+  }
   const removeAnchor = (index: number) => setAnchors((current) => current.filter((_, at) => at !== index))
   const nameAnchor = (index: number, at: Coordinates) => {
     const id = `pin:${at.join(',')}`
@@ -360,7 +381,10 @@ export default function App() {
   }, [picking])
 
   const toggleIn = <T,>(list: T[], item: T) => list.includes(item) ? list.filter((value) => value !== item) : [...list, item]
-  const sheetHeight = { peek: 148, half: Math.round(window.innerHeight * .52), full: Math.round(window.innerHeight * .9) }[sheet]
+  const sheetHeights = { peek: 148, half: Math.round(window.innerHeight * .52), full: Math.round(window.innerHeight * .9) }
+  const sheetHeight = sheetHeights[sheet]
+  const inBedrooms = countsBedrooms(city.countryCode)
+  const sizeLabel = (rooms: number) => inBedrooms ? `${rooms - 1}+` : `${rooms}+`
   const filtersActive = budget != null || minRooms > 0 || kinds.length > 0 || lineFilter != null || walkLimited
   const dropWalkLimits = () => setPlaceChoices({ supermarket: { ...placeChoices.supermarket, walk: false }, gym: { ...placeChoices.gym, walk: false } })
   const ModeIcon = modeIcons[mode]
@@ -423,12 +447,18 @@ export default function App() {
     return <a key={source.name} href={source.url} target="_blank" rel="noreferrer" title={`Open ${source.name}`}>{source.name} {text}</a>
   })
 
-  return <div className={`app ${isMobile ? `mobile sheet-${sheet}` : ''}`} style={isMobile ? { ['--sheet' as string]: `${sheetHeight}px` } : undefined}>
+  return <div className="app" style={isMobile ? { ['--sheet' as string]: `${sheetHeight}px` } : undefined}>
     <aside className="panel" aria-label="Homes">
-      {isMobile && <button type="button" className="sheet-handle" aria-label={sheet === 'full' ? 'Show more map' : 'Show more list'} onClick={() => setSheet(sheet === 'peek' ? 'half' : sheet === 'half' ? 'full' : 'peek')}><span /></button>}
+      {isMobile && <SheetHandle sheet={sheet} heights={sheetHeights} onChange={setSheet} />}
       <header className="panel-head">
-        <span className="wordmark">houser</span>
-        <PlaceSearch label="Search for a city" placeholder={`${city.name} · change city`} cities countries={coverage} onPick={chooseCity} />
+        {choosingCity ? <>
+          <PlaceSearch label="Search for a city" placeholder="Another city…" cities countries={coverage} autoFocus onPick={chooseCity} onCancel={() => setChoosingCity(false)} />
+          <button type="button" className="icon-button" aria-label="Close search" onClick={() => setChoosingCity(false)}><X size={16} aria-hidden /></button>
+        </> : <>
+          <span className="wordmark">houser</span>
+          <button type="button" className="button subtle" aria-label={`${city.name}, change city`} onClick={() => setChoosingCity(true)}>{city.name} <ChevronDown size={16} aria-hidden /></button>
+          <button type="button" className="button primary" onClick={() => setAdding(true)}><Plus size={16} aria-hidden /> Add a home</button>
+        </>}
       </header>
 
       <div className="panel-scroll" ref={scroller}>
@@ -438,8 +468,13 @@ export default function App() {
           trips={tripsOf(selected).map(({ trip }, index) => ({ place: anchors[index], trip, route: routes[placeKey(anchors[index])] ?? null, journeys: journeys[placeKey(anchors[index])] ?? null }))} choices={placeChoices}
           saved={saved[selected.id]} onBack={closeDetail} onRemove={selected.id.startsWith('mine:') ? () => removeHome(selected.id).then(() => { closeDetail(); loadHousing() }) : undefined} onToggleSave={toggleSaved} onUpdateSaved={updateSaved} />
           : <>
-            <section className="trip" aria-labelledby="trip-title">
-              <h2 id="trip-title" className="section-title">Where do you go every day?</h2>
+            {anchor && !tripOpen ? <button type="button" className="trip-summary" onClick={() => setTripOpen(true)}>
+              <ModeIcon size={20} aria-hidden />
+              <span className="anchor-text"><strong>To {anchors.map((place) => place.name).join(' and ')}</strong><small>Up to {minutes} min {modeVerbs[mode]}{tripsLoading ? ' · routing…' : ''}</small></span>
+              <span className="change">Change</span>
+            </button> : <section className="trip" aria-labelledby="trip-title">
+              <div className="trip-head"><h2 id="trip-title" className="section-title">Where do you go every day?</h2>
+                {anchor && <button type="button" className="button subtle" onClick={() => { setTripOpen(false); setEditingAnchor(null) }}>Done</button>}</div>
               <div className="anchor-list">
                 {anchors.map((place, index) => editingAnchor === index ? placeEditor(index) : <div key={place.id} className="anchor-row">
                   <MapPin size={18} aria-hidden />
@@ -450,20 +485,20 @@ export default function App() {
                 {!anchors.length || editingAnchor === anchors.length || picking === anchors.length ? placeEditor(anchors.length)
                   : anchors.length < MAX_PLACES && editingAnchor === null && <button type="button" className="button subtle add-place" onClick={() => setEditingAnchor(anchors.length)}><Plus size={15} aria-hidden /> Add another place</button>}
               </div>
-              <div className="segmented" role="radiogroup" aria-label="How you travel">
+              {anchor && <><div className="segmented" role="radiogroup" aria-label="How you travel">
                 {travelModes.map((item) => { const Icon = modeIcons[item]
                   return <button key={item} type="button" role="radio" aria-checked={mode === item} className={mode === item ? 'on' : ''} onClick={() => setMode(item)}><Icon size={17} aria-hidden />{modeLabels[item]}</button> })}
               </div>
               <div className="segmented minutes" role="radiogroup" aria-label="Longest trip">
-                {REACH_OPTIONS.map((option, index) => <button key={option} type="button" role="radio" aria-checked={minutes === option} className={minutes === option ? 'on' : ''} onClick={() => setMinutes(option)} disabled={!anchor}>
-                  {option} min{anchor && housing.listings.length > 0 && <small>{reachCounts[index]} homes</small>}
+                {REACH_OPTIONS.map((option, index) => <button key={option} type="button" role="radio" aria-checked={minutes === option} className={minutes === option ? 'on' : ''} onClick={() => setMinutes(option)}>
+                  {option} min{housing.listings.length > 0 && <small>{reachCounts[index]} {reachCounts[index] === 1 ? 'home' : 'homes'}</small>}
                 </button>)}
               </div>
-              {anchor && <p className="hint">
+              <p className="hint">
                 {mode === 'transit' ? <><Info size={14} aria-hidden /> Transit times are rough estimates from distance.</>
                   : <><span className="reach-swatch" aria-hidden /> {anchors.length > 1 ? `Clear areas are within ${minutes} min of every place` : `Faded areas are more than ${minutes} min away`}{tripsLoading ? ' · routing…' : ''}</>}
-              </p>}
-            </section>
+              </p></>}
+            </section>}
 
             <div className="filters">
               <Popover label={budget == null ? 'Any rent' : `Up to ${money(budget, housing.currency)}`} active={budget != null}>
@@ -471,9 +506,9 @@ export default function App() {
                   <input type="range" min={BUDGET_MIN} max={BUDGET_MAX} step={BUDGET_STEP} value={budget ?? BUDGET_MAX} onChange={(event) => setBudget(Number(event.target.value) >= BUDGET_MAX ? null : Number(event.target.value))} />
                 </label>
               </Popover>
-              <Popover label={minRooms ? `${minRooms}+ rooms` : 'Rooms'} active={minRooms > 0}>
-                <div className="chip-row">{[0, 2, 3, 4].map((count) => <button key={count} type="button" className={`chip ${minRooms === count ? 'on' : ''}`} onClick={() => setMinRooms(count)}>{count ? `${count}+` : 'Any'}</button>)}</div>
-                <p className="popover-note">Swiss counts include the living room: 3½ rooms usually means two bedrooms.</p>
+              <Popover label={minRooms ? `${sizeLabel(minRooms)} ${inBedrooms ? 'bed' : 'rooms'}` : inBedrooms ? 'Bedrooms' : 'Rooms'} active={minRooms > 0}>
+                <div className="chip-row">{[0, 2, 3, 4].map((count) => <button key={count} type="button" className={`chip ${minRooms === count ? 'on' : ''}`} onClick={() => setMinRooms(count)}>{count ? sizeLabel(count) : 'Any'}</button>)}</div>
+                {!inBedrooms && <p className="popover-note">Swiss counts include the living room: 3½ rooms usually means two bedrooms.</p>}
               </Popover>
               <Popover label={kinds.length ? kinds.map((kind) => kindLabels[kind]).join(', ') : 'Any type'} active={kinds.length > 0}>
                 <div className="check-list">{listingKinds.map((kind) => <label key={kind}><input type="checkbox" checked={kinds.includes(kind)} onChange={() => setKinds(toggleIn(kinds, kind))} />{kindLabels[kind]}</label>)}</div>
@@ -493,7 +528,6 @@ export default function App() {
                 <button type="button" role="tab" aria-selected={tab === 'homes'} onClick={() => setTab('homes')}>Homes <small>{housing.state === 'loading' && !housing.listings.length ? '…' : visible.length}</small></button>
                 <button type="button" role="tab" aria-selected={tab === 'saved'} onClick={() => setTab('saved')}>Saved <small>{savedList.length}</small></button>
               </div>
-              {tab === 'homes' && housing.listings.length > 0 && <button type="button" className="button subtle" onClick={() => setAdding(true)}><Plus size={15} aria-hidden /> Add</button>}
               {tab === 'homes' && housing.listings.length > 0 && <label className="sort"><span className="visually-hidden">Sort homes</span>
                 <select value={sort} onChange={(event) => setSort(event.target.value as Sort)}>{sorts.map((item) => <option key={item.id} value={item.id} disabled={item.id === 'trip' && !anchor}>{item.label}</option>)}</select>
               </label>}
@@ -502,6 +536,7 @@ export default function App() {
           </>}
       </div>
 
+      {notice && <p className="notice" role="status">{notice.text}<button type="button" className="link-button" onClick={notice.undo}>Undo</button></p>}
       <footer className="panel-foot">
         <span className="sources">
           {housing.state === 'loading' ? `Looking for homes around ${city.name}…` : <>{sourceSummary.length ? sourceSummary : 'No housing sources'}{housing.updatedAt ? <span className="muted"> · stored {timeAgo(housing.updatedAt)}</span> : null}</>}
@@ -531,7 +566,7 @@ export default function App() {
           onSelect={selectListing} onHover={setHoverId} onPick={(at) => { if (picking !== null) nameAnchor(picking, at); setPicking(null) }} onAnchorMove={nameAnchor}
           onLineFilter={(index) => { setLineFilter(index); setTab('homes'); setSelectedId(null) }} />
       </Suspense>
-      <LayerLegend lineModes={lineModes} places={places} lineCounts={lineCounts} transitState={transitState} collapsed={isMobile}
+      <LayerLegend lineModes={lineModes} places={places} lineCounts={lineCounts} transitState={transitState}
         chains={accessIndex?.chains ?? { supermarket: [], gym: [] }} chainColor={(kind, chain) => accessIndex ? chainColor(accessIndex, kind, chain) : '#888'} choices={placeChoices}
         onToggleMode={(item) => setLineModes(toggleIn(lineModes, item))} onTogglePlace={(item) => setPlaces(toggleIn(places, item))}
         onChoose={(kind, choice) => setPlaceChoices({ ...placeChoices, [kind]: choice })} />
